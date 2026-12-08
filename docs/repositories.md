@@ -3,7 +3,7 @@
 ## Map
 
 ```text
-                 leekscript ──────────────┐     (language toolchain, host-agnostic)
+              leekscript-rs ──────────────┐     (language toolchain, host-agnostic)
                                           ▼
 leekwars-core ──────────────────► leekwars-generator ──► leekwars-lab ──► leekwars-ml
    │  (data, fight log, API)              │                   │
@@ -19,7 +19,7 @@ leekwars-core ──────────────────► leekwars
 | Repo | Visibility | Depends on |
 |---|---|---|
 | `leekwars-core` | public | — |
-| `leekscript` | public | — |
+| `leekscript-rs` | public | — |
 | `leekwars-generator` | public | core, leekscript |
 | `leekwars-lab` | public | core, generator (leekscript transitively) |
 | `leekwars-ml` | public | core, generator, lab |

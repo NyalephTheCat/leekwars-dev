@@ -7,7 +7,7 @@ owner := "NyalephTheCat"
 umbrella := parent_directory(justfile_directory())
 
 # Public repos, then private ones (cloned only if you have access).
-public_repos := "leekwars-dev leekwars-core leekscript leekwars-generator leekwars-lab leekwars-ml leekwars-viewer leekwars-manager leekwars-verdant"
+public_repos := "leekwars-dev leekwars-core leekscript-rs leekwars-generator leekwars-lab leekwars-ml leekwars-viewer leekwars-manager leekwars-verdant"
 private_repos := "leekwars-private"
 
 default:

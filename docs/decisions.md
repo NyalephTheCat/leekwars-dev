@@ -208,3 +208,8 @@ LeekScript **v4 and v5** from the first version: the lexer, parser, analyzer and
 language version as a parameter, and both versions are checked against the conformance cases
 extracted from the official test suite (≈ 5,750 v4 and ≈ 5,300 v5 cases). Older versions stay
 possible through the same parameter.
+
+## D-033 — The LeekScript toolchain repository is `leekscript-rs` · 2026-12-08 · accepted
+
+`leekscript` on the owner's account is a fork of the official repository; the toolchain lives in
+`leekscript-rs`. Crate names keep the `leekscript-*` prefix (`leekscript-syntax`, …).

@@ -19,7 +19,7 @@ This repo holds no product code. It holds:
 |---|---|---|
 | `leekwars-dev` | public | this umbrella: docs, dev setup, shared CI |
 | `leekwars-core` | public | game data model, fight-log format, leekwars.com API client |
-| `leekscript` | public | LeekScript toolchain: parser, analyzer, VM, Cranelift JIT/AOT, plugin ABI, LSP, formatter, bindings |
+| `leekscript-rs` | public | LeekScript toolchain: parser, analyzer, VM, Cranelift JIT/AOT, plugin ABI, LSP, formatter, bindings |
 | `leekwars-generator` | public | fast fight engine (Exact + Fast profiles), AI controllers, scenario runner, bindings |
 | `leekwars-lab` | public | arenas, matches, scorecards, tuning, loadout search, ladder simulation, distributed jobs |
 | `leekwars-ml` | public | ML framework (burn): imitation, self-play RL, search + learned value, evolution |
