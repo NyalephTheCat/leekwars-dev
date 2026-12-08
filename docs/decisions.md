@@ -223,3 +223,11 @@ versions are specified in `leekscript-rs/docs/spec/legacy.md` first, then implem
 crate.
 Implemented 2026-12-08: v1 99.96%, v2 99.94%, v3 99.89% conformance, operation counts exact on
 every `ops` case.
+
+## D-035 — Clean-room continues after upstream became MIT · 2026-12-08 · accepted
+
+`leek-wars/leekscript` and `leek-wars/leek-wars-generator` became MIT-licensed on 2026-12-08
+(the official client stays GPL-3.0). D-004's practice is kept **by choice**: our code is written
+from specs and observed behaviour, upstream is read for facts and run as an oracle, never ported
+or committed. The legal reason in D-004 no longer holds for those two repos; the design reason
+(our own Rust architecture, rewritten and rethought, D-026) does.
