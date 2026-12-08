@@ -1,0 +1,159 @@
+# Decisions log
+
+Project-wide decisions and why they were made. New entries go at the bottom; an entry is never
+silently rewritten. If a decision changes, add an entry that supersedes it and mark the old one
+`Superseded by D-xxx`. Repo-local decisions live in each repo's own book.
+
+Format: **D-xxx — title** · date · status (`accepted`, `proposed`, `superseded`).
+
+---
+
+## D-001 — Full rewrite into a new structure · 2026-12-08 · accepted
+
+A first single-workspace prototype (engine, LeekScript VM/JIT/AOT, API client, lab, loadout
+search, ML experiments, local web manager) is kept only as a reference for rules and lessons.
+The new project is written from scratch in the structure below.
+
+## D-002 — Domain repositories on a personal account · 2026-12-08 · accepted
+
+About seven repositories split by domain, each one a Cargo workspace of several crates, hosted
+on the owner's GitHub account. Names: `leekwars-*` / `leekscript-*`, described as unofficial.
+Reasons: public vs private code, independent releases, build and CI isolation, reuse by other
+players, compartmentalisation. Rejected: one monorepo (mixes visibilities, heavy builds), one
+repo per crate (too many releases to coordinate).
+
+## D-003 — Visibility · 2026-12-08 · accepted
+
+Public: LeekScript toolchain, fight generator, game data and API client, lab, ML framework,
+viewer, manager, this umbrella. Private: private AIs (one repo each) and private data
+(`leekwars-private`).
+
+## D-004 — Clean-room public code · 2026-12-08 · accepted
+
+The upstream generator and LeekScript repos ship no licence; the official client is GPL-3.0.
+Public code is written from the game rules and observed behaviour, not transliterated from
+upstream sources. Upstream code is never committed: the Java oracle is a **fetch-and-patch**
+harness that clones upstream at a pinned commit and applies our own harness code; only our
+harness and the vectors it produces are committed. Official art is never bundled.
+
+## D-005 — Hybrid cross-repo dependencies · 2026-12-08 · accepted
+
+Public crates are published on crates.io (semver); before a crate's first release, consumers
+use git dependencies pinned by tag. Locally, an umbrella directory holds all checkouts and a
+generated `.cargo/config.toml` patches dependencies to the local paths. Rejected: private
+registry (operational cost), git-only (no semver), submodules (lockstep everywhere).
+
+## D-006 — Tooling and licence · 2026-12-08 · accepted
+
+Pinned `rust-toolchain.toml`, edition 2024, `just` + `cargo xtask`, reusable CI workflows and
+shared configs in `leekwars-dev`, `release-plz` and `cargo-semver-checks` for releases.
+Public code is dual-licensed MIT OR Apache-2.0.
+
+## D-007 — Engine parity: Exact and Fast profiles · 2026-12-08 · accepted
+
+`Fight<P: Profile>` with `Exact` (bit-exact with the Java generator, official log) and `Fast`
+(statistically equivalent) built together; every Fast shortcut has an equivalence test. The
+Java oracle is the parity gate, run locally and nightly in CI.
+
+## D-008 — Game versions and data · 2026-12-08 · accepted
+
+Rule code tracks the current game; items, constants and balance come from versioned data
+snapshots. Snapshots load at run time by default; an optional baked build generates const
+tables. Rejected: rule sets gated by game version (too many code paths for the value).
+
+## D-009 — Generator milestone 1 covers every fight type · 2026-12-08 · accepted
+
+Solo, farmer, team, battle royale, boss, war, chest hunt and colossus, with summons, plants and
+mobs, before LeekScript work starts.
+
+## D-010 — WASM-clean core crates · 2026-12-08 · accepted
+
+Data, fight log, engine, controller and the toolchain's syntax, analysis, host, runtime and VM
+build for `wasm32-unknown-unknown`: no threads, filesystem, network or clocks in them. Needed by
+the viewer (state inspector, what-if), the manager's editor and the WASM bindings.
+
+## D-011 — LeekScript scope and backends · 2026-12-08 · accepted
+
+Current language version only, with a versioned front-end. Backends: a bytecode VM with exact
+op counting (the reference) and **Cranelift only** for native code (JIT and AOT plugins).
+Compiled code may count ops approximately; counting can be disabled for training. Rejected for
+now: transpiling to Rust (second backend to maintain, slow compiles).
+
+## D-012 — Compiled AI plugin ABI · 2026-12-08 · accepted
+
+Compiled AIs are shared libraries with a stable `extern "C"` ABI (`leekscript-abi`): version
+check, host function table, manifest hash. Native Rust AIs may implement the same ABI.
+
+## D-013 — Language-neutral fight functions; other languages reserved · 2026-12-08 · accepted
+
+The fight-function catalogue is described once in `leekwars-controller` and exported as a
+LeekScript host manifest. Other AI languages (the official site also runs TypeScript and Python
+AIs) get a reserved controller slot; none is implemented yet.
+
+## D-014 — Diagnostics and editors · 2026-12-08 · accepted
+
+The analyzer reproduces the official errors and warnings (oracle-tested) plus opt-in lints of
+our own. Language server targets: VS Code (extension), Neovim, and the manager's in-browser
+editor (WASM).
+
+## D-015 — Bindings · 2026-12-08 · accepted
+
+Toolchain and generator are exposed through a C ABI, Python (PyO3) and WASM, as thin crates
+over the Rust libraries.
+
+## D-016 — Manager architecture · 2026-12-08 · accepted
+
+One application core with four front-ends: CLI, TUI (ratatui), local web app (axum + Leptos)
+and desktop (Tauri around the same Leptos frontend). Runs on demand, no daemon. Local state:
+SQLite + TOML + git working trees. I/O crates are async (tokio); engine and toolchain are
+synchronous.
+
+## D-017 — Account write safety · 2026-12-08 · accepted
+
+Every account write goes through plan → confirm in `manager-core`; recurring actions can be
+pre-approved in config with explicit scope and limits.
+
+## D-018 — AI sync through the site's git client · 2026-12-08 · accepted
+
+The Leek Wars editor is a git client per AI folder (no hosting). Each deployable AI has its own
+repo (sources only) as the folder's remote; private ones are reached with a read-only token
+scoped to that repo. The manager deploys by pushing and then calling `git/pull` per account.
+
+## D-019 — Sharing generated fights · 2026-12-08 · accepted
+
+A generated fight can be replayed on the official server through the test-scenario API (seed,
+custom map and max turns carried over; names, looks, builds and AIs set by the user) as an
+exact replay, verified against our log.
+
+## D-020 — Distributed lab on PostgreSQL · 2026-12-08 · accepted
+
+Lab jobs run on several machines sharing a PostgreSQL queue (`FOR UPDATE SKIP LOCKED`, leases)
+and ledger, with self-contained content-addressed bundles. Rejected: SQLite on a shared folder
+(unsafe concurrent writes); SSH fan-out and always-on HTTP workers (a shared queue was preferred).
+
+## D-021 — ML in its own repo · 2026-12-08 · accepted
+
+`leekwars-ml` (burn, pure Rust first; CPU now, wgpu/ROCm later, no CUDA assumption) supports
+imitation learning, self-play RL, search + learned value, and evolution. Trained models are
+private.
+
+## D-022 — Viewer in its own repo · 2026-12-08 · accepted
+
+Leptos component library + standalone app: replay, state inspector, AI debug overlays, compare,
+what-if branching. Own schematic art; official sprites only loaded at run time for personal
+use, never bundled.
+
+## D-023 — Private data in git LFS · 2026-12-08 · accepted
+
+`leekwars-private` versions suites, scenarios, models and fight records, large files through
+git LFS (mind the quota: compress, keep re-fetchable data out).
+
+## D-024 — Docs and tracking · 2026-12-08 · accepted
+
+One mdBook per repo (`docs/`), published on GitHub Pages; this book for cross-repo topics.
+Work tracked with GitHub Issues and one GitHub Project across repos.
+
+## D-025 — Build order · 2026-12-08 · accepted
+
+Foundations → generator (all fight types, oracle parity, throughput) → LeekScript → native
+compilation and tooling → lab → manager → viewer → ML. See [roadmap](roadmap.md).

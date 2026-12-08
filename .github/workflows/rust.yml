@@ -1,0 +1,50 @@
+# Reusable Rust CI for every code repo:
+#   jobs:
+#     ci:
+#       uses: NyalephTheCat/leekwars-dev/.github/workflows/rust.yml@main
+#       with:
+#         wasm-packages: "leekwars-data leekwars-engine"
+name: rust
+
+on:
+  workflow_call:
+    inputs:
+      wasm-packages:
+        description: "Space-separated packages that must build for wasm32-unknown-unknown"
+        type: string
+        default: ""
+      features:
+        description: "Cargo feature flags for clippy and tests (e.g. --all-features)"
+        type: string
+        default: "--all-features"
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - name: Toolchain (from rust-toolchain.toml)
+        run: rustup show && rustup component add rustfmt clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets ${{ inputs.features }}
+      - run: cargo test --workspace ${{ inputs.features }}
+      - name: wasm32 build
+        if: inputs.wasm-packages != ''
+        run: |
+          rustup target add wasm32-unknown-unknown
+          for p in ${{ inputs.wasm-packages }}; do
+            cargo build --target wasm32-unknown-unknown -p "$p"
+          done
+
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2

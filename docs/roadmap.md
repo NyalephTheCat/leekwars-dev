@@ -1,0 +1,66 @@
+# Roadmap
+
+Order follows the dependency graph: foundations → generator → LeekScript → lab → manager,
+with viewer and ML once their inputs exist (D-025). Each phase becomes a milestone in the
+GitHub Project.
+
+## P0 — Foundations
+
+- `leekwars-dev`: this book, `justfile`, cargo config template, reusable CI, shared configs.
+- `leekwars-private` and the per-AI repos created; existing AIs and data moved in (LFS set up).
+- `leekwars-core`: `leekwars-data` (snapshot loading, typed tables, level/capital rules),
+  `leekwars-fightlog`, a first `leekwars-api` (auth, limiter, cache, data endpoints),
+  `xtask fetch-data`.
+
+**Exit**: a pinned snapshot loads into typed tables; the fight log round-trips real fights.
+
+## P1 — Generator milestone 1
+
+- `leekwars-engine` with Exact + Fast profiles, all eight fight types, summons, plants, mobs.
+- Log replay controller; native scripted controllers.
+- Java oracle (fetch-and-patch) with RNG vectors and scenario fights; nightly CI.
+- `leekwars-batch`, `leekwars-gen` CLI, benchmarks.
+
+**Exit**: Exact replays a corpus of real fights of every type with zero divergence; Fast passes
+its equivalence tests; throughput ≥ 2× the C port on the same machine.
+
+## P2 — LeekScript
+
+- Syntax, analysis (official diagnostics parity), host manifest, runtime, VM with exact ops.
+- `leekwars-controller` catalogue → manifest; `leekwars-ls` binding.
+- Conformance suite from the upstream harness (fetch-and-patch).
+
+**Exit**: real AIs run in our generator with op counts and errors matching the official
+generator on oracle fights.
+
+## P3 — Native compilation and tooling
+
+- Cranelift JIT and AOT, `leekscript-abi` plugins, `lsc compile`.
+- `leekscript-ls`, formatter, VS Code extension, Neovim setup.
+- C ABI, Python and WASM bindings for the toolchain and the generator.
+
+## P4 — Lab
+
+- Arena, ledger (PostgreSQL), sequential matches, scorecards, tuning, loadout search.
+- Distributed jobs across machines; ladder simulation.
+
+## P5 — Manager
+
+- CLI first: accounts, AI sync through git, leeks and loadouts, fights and garden,
+  registrations, inventory and market, fight sharing.
+- Then server + Leptos web app, Tauri desktop, TUI.
+
+## P6 — Viewer
+
+- Replay, state inspector (engine in WASM), debug overlays, compare, what-if branching;
+  embedded in the manager.
+
+## P7 — ML
+
+- Env and datasets, imitation, self-play RL, search + learned value, evolution; GPU backend when
+  the hardware arrives.
+
+## Later
+
+- Other AI languages through the reserved controller slot.
+- Older LeekScript versions through the versioned front-end.

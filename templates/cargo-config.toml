@@ -1,0 +1,17 @@
+# Example of the umbrella `.cargo/config.toml` that `just link` generates in the directory
+# holding all checkouts. Cargo reads config files from every parent directory, so every repo
+# cloned in the umbrella builds against its local siblings; CI (no umbrella) uses crates.io.
+
+# Optional (`just link true`): one shared target directory for all repos.
+# [build]
+# target-dir = "/path/to/leekwars/target"
+
+# Crates consumed from crates.io.
+[patch.crates-io]
+leekwars-data = { path = "/path/to/leekwars/leekwars-core/crates/leekwars-data" }
+leekscript-vm = { path = "/path/to/leekwars/leekscript/crates/leekscript-vm" }
+# … one line per publishable crate found locally
+
+# Crates consumed as git dependencies (before their first crates.io release).
+[patch."https://github.com/NyalephTheCat/leekwars-core"]
+leekwars-data = { path = "/path/to/leekwars/leekwars-core/crates/leekwars-data" }
