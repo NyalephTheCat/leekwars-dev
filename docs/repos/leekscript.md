@@ -4,8 +4,8 @@ A LeekScript toolchain that is **host-agnostic**: it compiles and runs LeekScrip
 against whatever external functions a host declares. Leek Wars fights are one host among
 others (tests, tooling, a playground).
 
-Supports the **current language version**; the front-end carries a version value from day one
-so older versions can be added without restructuring (D-011).
+Supports **versions 4 and 5** from the start (D-032); the version is a parameter of the lexer,
+parser, analyzer and runtime, so older versions can be added the same way.
 
 | Crate | Role | WASM |
 |---|---|---|
