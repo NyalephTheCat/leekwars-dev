@@ -221,3 +221,5 @@ already a parameter everywhere). Conformance cases: 2,327 for v1, 3,264 for v2, 
 (615 exist only for v1–v3); the Java oracle agrees with all of them. The differences of the old
 versions are specified in `leekscript-rs/docs/spec/legacy.md` first, then implemented crate by
 crate.
+Implemented 2026-12-08: v1 99.96%, v2 99.94%, v3 99.89% conformance, operation counts exact on
+every `ops` case.
