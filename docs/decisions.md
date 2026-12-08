@@ -213,3 +213,11 @@ possible through the same parameter.
 
 `leekscript` on the owner's account is a fork of the official repository; the toolchain lives in
 `leekscript-rs`. Crate names keep the `leekscript-*` prefix (`leekscript-syntax`, …).
+
+## D-034 — LeekScript v1 to v3 conformance too · 2026-12-08 · accepted
+
+Extends D-032: after v4 and v5, the toolchain also implements **v1, v2 and v3** (the version is
+already a parameter everywhere). Conformance cases: 2,327 for v1, 3,264 for v2, 3,514 for v3
+(615 exist only for v1–v3); the Java oracle agrees with all of them. The differences of the old
+versions are specified in `leekscript-rs/docs/spec/legacy.md` first, then implemented crate by
+crate.
