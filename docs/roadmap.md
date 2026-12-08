@@ -4,15 +4,19 @@ Order follows the dependency graph: foundations → generator → LeekScript →
 with viewer and ML once their inputs exist (D-025). Each phase becomes a milestone in the
 GitHub Project.
 
-## P0 — Foundations
+## P0 — Foundations · done 2026-12-08
 
-- `leekwars-dev`: this book, `justfile`, cargo config template, reusable CI, shared configs.
-- `leekwars-private` and the per-AI repos created; existing AIs and data moved in (LFS set up).
-- `leekwars-core`: `leekwars-data` (snapshot loading, typed tables, level/capital rules),
-  `leekwars-fightlog`, a first `leekwars-api` (auth, limiter, cache, data endpoints),
-  `xtask fetch-data`.
+- `leekwars-dev`: this book, `justfile`, cargo config template, reusable CI.
+- `leekwars-private` (LFS): raw site data imported in a new layout: 2,696 fight records and the
+  2026-12-06 game data snapshot. AIs not migrated (D-026).
+- `leekwars-core`: `leekwars-data` (typed tables, generated code enums, level/capital rules,
+  snapshot diffs and directories), `leekwars-fightlog` (lossless records and action log,
+  corpora), `leekwars-api` (async client), `xtask` (`fetch-data`, `diff-data`, `gen-codes`,
+  `fixtures`).
 
 **Exit**: a pinned snapshot loads into typed tables; the fight log round-trips real fights.
+**Result**: the full snapshot loads with no unmodelled field; all 2,696 fights round-trip with
+every action and code recognised.
 
 ## P1 — Generator milestone 1
 

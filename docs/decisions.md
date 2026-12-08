@@ -157,3 +157,26 @@ Work tracked with GitHub Issues and one GitHub Project across repos.
 
 Foundations → generator (all fight types, oracle parity, throughput) → LeekScript → native
 compilation and tooling → lab → manager → viewer → ML. See [roadmap](roadmap.md).
+
+## D-026 — Nothing is copied from the prototype · 2026-12-08 · accepted
+
+Prototype code (Rust and LeekScript) may be read for facts (data field meanings, API quirks,
+rules), never copied; every module is redesigned. Only raw site data was imported into
+`leekwars-private`, in a new format. The prototype's LeekScript AIs are not migrated: new AIs
+are written once the new generator and toolchain can test them, so no per-AI repo exists yet
+(verdant keeps its existing public repo).
+
+## D-027 — Typed codes, crates over custom macros · 2026-12-08 · accepted
+
+Numeric codes are modelled as Rust enums (`#[repr(i64)]` with `num_enum`, a catch-all `Other`
+variant keeps unknown codes) and flag sets as `bitflags` types. Repetitive types use generics
+(e.g. `Id<T>`) or generated code, not `macro_rules!` of our own.
+
+## D-028 — Game code enums are generated from LeekScript constants · 2026-12-08 · accepted
+
+Every LeekScript constant group that names game codes (effect types, areas, launch types,
+entity types, use results, fight types and contexts, states, map themes, effect targets and
+modifiers) is turned into Rust types by `leekwars-core`'s `xtask gen-codes` from a data
+snapshot, committed, and checked in CI. Other repos use these types rather than redefining
+codes.
+
