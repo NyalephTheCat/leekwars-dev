@@ -72,7 +72,7 @@ Data, fight log, engine, controller and the toolchain's syntax, analysis, host, 
 build for `wasm32-unknown-unknown`: no threads, filesystem, network or clocks in them. Needed by
 the viewer (state inspector, what-if), the manager's editor and the WASM bindings.
 
-## D-011 — LeekScript scope and backends · 2026-12-08 · accepted
+## D-011 — LeekScript scope and backends · 2026-12-08 · accepted (version scope superseded by D-032)
 
 Current language version only, with a versioned front-end. Backends: a bytecode VM with exact
 op counting (the reference) and **Cranelift only** for native code (JIT and AOT plugins).
@@ -200,3 +200,11 @@ A fixed-capacity array of plain `Entity` structs plus a map with precomputed tab
 state is plain data, so a clone is a memory copy. Rejected: struct-of-arrays (harder to read and
 debug against logs, for a gain to be measured later), ECS crates (heavier clones, less
 predictable performance).
+
+## D-032 — LeekScript v4 and v5 from the start · 2026-12-08 · accepted
+
+Supersedes the version part of D-011 ("current version only"). The toolchain implements
+LeekScript **v4 and v5** from the first version: the lexer, parser, analyzer and runtime take the
+language version as a parameter, and both versions are checked against the conformance cases
+extracted from the official test suite (≈ 5,750 v4 and ≈ 5,300 v5 cases). Older versions stay
+possible through the same parameter.
