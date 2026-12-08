@@ -180,3 +180,23 @@ modifiers) is turned into Rust types by `leekwars-core`'s `xtask gen-codes` from
 snapshot, committed, and checked in CI. Other repos use these types rather than redefining
 codes.
 
+
+## D-029 — Generator validation: replay the real corpus, then the Java oracle · 2026-12-08 · accepted
+
+Primary parity check: replay real fights (logged decisions in, everything the engine decides
+itself — RNG draws, damage, effects, deaths — compared with the log). Secondary: the
+fetch-and-patch Java oracle (OpenJDK from the system package manager) for generated scenarios
+and RNG vectors.
+
+## D-030 — Generator build order: vertical slice, then widen · 2026-12-08 · accepted
+
+Solo first, exact end to end (map, start order, moves, every weapon and chip effect, summons)
+against every solo fight of the corpus; then farmer and team, battle royale, then boss, war,
+chest hunt and colossus.
+
+## D-031 — Engine state: entities as plain structs · 2026-12-08 · accepted
+
+A fixed-capacity array of plain `Entity` structs plus a map with precomputed tables; the whole
+state is plain data, so a clone is a memory copy. Rejected: struct-of-arrays (harder to read and
+debug against logs, for a gain to be measured later), ECS crates (heavier clones, less
+predictable performance).
