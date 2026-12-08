@@ -28,6 +28,11 @@ every action and code recognised.
 **Exit**: Exact replays a corpus of real fights of every type with zero divergence; Fast passes
 its equivalence tests; throughput ≥ 2× the C port on the same machine.
 
+**Progress (2026-12-08)**: setup reproduced for all 2,692 random-map fights; full replay exact
+for 2,689 of them (every random-map fight type); boss fights (fixed maps), the Java oracle,
+the Fast profile and benchmarks remain. Rules are specified clean-room in the generator's
+`docs/rules/`.
+
 ## P2 — LeekScript
 
 - Syntax, analysis (official diagnostics parity), host manifest, runtime, VM with exact ops.
