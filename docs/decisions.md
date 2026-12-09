@@ -265,3 +265,9 @@ LeekScript AI written from scratch in its own repository — the pre-restart `th
 as a source of ideas (consistent with D-026). Lab ladder simulation comes later. Account actions
 that API keys cannot do (market purchases, restats with admin potions, the forge, git clone and
 checkout) are automated in the manager through a logged-in session.
+
+## D-040 — No in-browser LeekScript editor · 2026-12-09 · accepted
+
+The owner writes AIs in their own editor (VS Code / Neovim with `lsc lsp`); the manager's web app
+does not embed a LeekScript editor. The WASM toolchain bindings stay available for the viewer and
+other uses.

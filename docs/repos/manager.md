@@ -9,7 +9,7 @@ demand**: no background daemon; each front-end starts what it needs.
 | `manager-store` | Local state: SQLite (index, history, plans), TOML (config), AI working trees in git |
 | `manager-protocol` | DTOs shared by server and frontend (native + WASM) |
 | `manager-server` | axum server on 127.0.0.1 only: JSON API, serves the frontend, Host/Origin checks, per-process session key |
-| `manager-web` | Leptos frontend (CSR). Talks through a `Transport` trait: HTTP in the browser, Tauri `invoke` on desktop. Embeds the viewer and a LeekScript editor (WASM toolchain) |
+| `manager-web` | Leptos frontend (CSR). Talks through a `Transport` trait: HTTP in the browser, Tauri `invoke` on desktop. Embeds the viewer |
 | `manager-desktop` | Tauri shell around the same frontend |
 | `manager-tui` | ratatui front-end |
 | `manager-cli` | `lw` binary (clap) |
