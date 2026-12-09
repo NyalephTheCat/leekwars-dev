@@ -42,6 +42,14 @@ Rules specified clean-room in the generator's `docs/rules/`.
 **Exit**: real AIs run in our generator with op counts and errors matching the official
 generator on oracle fights.
 
+**Status (2026-12-09)**: done. `leekscript-rs` v0.3.0 implements **v1 to v5** (D-032, D-034),
+matching LeekScript `87f304f`, the version the official generator pins: conformance v1
+2,344/2,345, v2–v5 100%, operation counts exact on every case. Java oracles for the language and
+for the generator (fetch-and-patch). `leekwars-controller` + `leekwars-ls` play fights exactly
+like the official generator — fight log, per-run operations, AI logs, registers, winner — on
+428/428 function probes, verdant (400/400), the owner's private AI (200/200) and the validation
+AIs.
+
 ## P3 — Native compilation and tooling
 
 - Cranelift JIT and AOT, `leekscript-abi` plugins, `lsc compile`.
@@ -72,4 +80,4 @@ generator on oracle fights.
 ## Later
 
 - Other AI languages through the reserved controller slot.
-- Older LeekScript versions through the versioned front-end.
+- ~~Older LeekScript versions~~ — done in P2 (D-034).

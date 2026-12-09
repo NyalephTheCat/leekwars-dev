@@ -231,3 +231,11 @@ every `ops` case.
 from specs and observed behaviour, upstream is read for facts and run as an oracle, never ported
 or committed. The legal reason in D-004 no longer holds for those two repos; the design reason
 (our own Rust architecture, rewritten and rethought, D-026) does.
+
+## D-036 — `unsafe` allowed in the JIT/plugin crates only · 2026-12-09 · accepted
+
+Every workspace forbids `unsafe`. Calling Cranelift-compiled code and loading native AI plugins
+cannot be done without it, so the crates that do exactly that (`leekscript-jit`, the plugin
+loader) override the lint to `deny` and allow it locally with a `// SAFETY:` comment per block.
+Everything else keeps `forbid`. Compiled code must reproduce the interpreter exactly (results,
+errors, operation counts), checked differentially on the conformance suite and on oracle fights.
