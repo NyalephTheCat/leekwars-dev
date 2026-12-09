@@ -257,3 +257,11 @@ Refines D-020. The persistent ledger is a PostgreSQL cluster owned by the user, 
 stopped on demand (`just db-start` / `db-stop` in `leekwars-lab`); no system service, no sudo,
 deletable as a folder. Other machines reach it through an SSH tunnel. Tests create throwaway
 clusters in temporary directories.
+
+## D-039 — Website (manager) before the next AI; the AI is a fresh rewrite · 2026-12-09 · accepted
+
+Order of the next work: the manager (P5: CLI, then the local web app) first, then a new
+LeekScript AI written from scratch in its own repository — the pre-restart `thorn` serves only
+as a source of ideas (consistent with D-026). Lab ladder simulation comes later. Account actions
+that API keys cannot do (market purchases, restats with admin potions, the forge, git clone and
+checkout) are automated in the manager through a logged-in session.
