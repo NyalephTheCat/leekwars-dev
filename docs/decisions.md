@@ -249,3 +249,11 @@ function a `# Safety` section; pointer handling stays in a few private helpers; 
 caught at every entry point. The crates hold no logic: they wrap a JSON layer
 (`leekscript-json`, `leekwars-scenario`) and are tested byte-equal to it. The PyO3 and
 wasm-bindgen crates keep `forbid`.
+
+## D-038 — The ledger runs in a user-level PostgreSQL cluster · 2026-12-09 · accepted
+
+Refines D-020. The persistent ledger is a PostgreSQL cluster owned by the user, created with
+`initdb` under `~/.local/share/leekwars/pg` and listening on `localhost:5433`, started and
+stopped on demand (`just db-start` / `db-stop` in `leekwars-lab`); no system service, no sudo,
+deletable as a folder. Other machines reach it through an SSH tunnel. Tests create throwaway
+clusters in temporary directories.
