@@ -11,9 +11,9 @@ official Java generator.
 | `leekwars-ls` | LeekScript binding: implements the host for the engine; runs AIs in the VM, through the JIT, or from compiled plugins | VM only |
 | `leekwars-scenario` | Scenario format (entities, builds, AIs, map, seed, fight type), loader, single-fight runner | yes |
 | `leekwars-batch` | Parallel batch runner (rayon, thread-per-core, reusable scratch buffers) | no |
-| `leekwars-gen-capi` | C ABI over the generator (cdylib + header) | no |
-| `leekwars-gen-py` | Python bindings (PyO3, maturin) | no |
-| `leekwars-gen-wasm` | wasm-bindgen package (used by the viewer) | yes |
+| `leekwars-capi` | C ABI over the generator (cdylib + header) | no |
+| `leekwars-py` | Python bindings (PyO3, maturin) | no |
+| `leekwars-wasm` | wasm-bindgen package (used by the viewer) | yes |
 | `leekwars-gen` (bin) | CLI: run scenarios, batches, benches, replay checks | no |
 | `xtask` | Java oracle (fetch-and-patch), parity vectors, benchmarks | — |
 

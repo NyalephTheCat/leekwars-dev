@@ -239,3 +239,13 @@ cannot be done without it, so the crates that do exactly that (`leekscript-jit`,
 loader) override the lint to `deny` and allow it locally with a `// SAFETY:` comment per block.
 Everything else keeps `forbid`. Compiled code must reproduce the interpreter exactly (results,
 errors, operation counts), checked differentially on the conformance suite and on oracle fights.
+
+## D-037 — `unsafe` in the C ABI crates · 2026-12-09 · accepted
+
+D-036 extends to `leekscript-capi` and `leekwars-capi`: exporting a C ABI needs `unsafe`
+(`#[unsafe(no_mangle)]` symbols, raw C pointers). These crates set `unsafe_code = "deny"` and
+allow it item by item; every `unsafe` block has a `// SAFETY:` comment and every exported
+function a `# Safety` section; pointer handling stays in a few private helpers; panics are
+caught at every entry point. The crates hold no logic: they wrap a JSON layer
+(`leekscript-json`, `leekwars-scenario`) and are tested byte-equal to it. The PyO3 and
+wasm-bindgen crates keep `forbid`.
