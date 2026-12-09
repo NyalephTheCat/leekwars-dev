@@ -56,6 +56,14 @@ AIs.
 - `leekscript-ls`, formatter, VS Code extension, Neovim setup.
 - C ABI, Python and WASM bindings for the toolchain and the generator.
 
+**Status (2026-12-09)**: done (`leekscript-rs` v0.5.0). Cranelift JIT and AOT plugins
+(`leekscript-aot`, `lsc compile`) are bit-for-bit equal to the interpreter (conformance and fuzz
+differentials, exact oracle fights); verdant fights run 2.4× faster than the Java generator with
+the JIT, a plugin loads in 0.6 ms. `leekscript-fmt` (token-exact, comment-preserving),
+`leekscript-ls`, `lsc`, a VS Code extension and a Neovim guide. WASM, Python and C ABI bindings
+over JSON layers in both repos (D-037). Not yet: a VS Code marketplace package, plugins on macOS
+and Windows.
+
 ## P4 — Lab
 
 - Arena, ledger (PostgreSQL), sequential matches, scorecards, tuning, loadout search.
