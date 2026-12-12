@@ -119,6 +119,16 @@ and are called by every code repo:
   `cargo-deny` (licences, advisories).
 - `book.yml`: build each repo's mdBook and publish it on GitHub Pages.
 
+- `watch.yml` (this repo, daily and on demand): compares the official LeekScript and fight
+  generator (and the LeekScript commit that generator pins) with our oracle locks, and the
+  game data's `master_version` with the last one seen; opens issues labelled `watch` here.
+  One open issue per upstream while it is ahead (a comment for new commits; closed when the
+  lock catches up), one issue per new `master_version` listing the tables that changed. Try
+  it locally with `python3 .github/scripts/watch.py --dry-run`.
+- AI repos (private): `lsc check` in Actions with `lsc` and the fight manifest built at
+  pinned tags (cached), and a pre-push hook (`.githooks/pre-push`, enabled with
+  `git config core.hooksPath .githooks`) that checks each pushed commit.
+
 Not set up (yet): crates.io publishing, `cargo-semver-checks`, nightly oracle jobs.
 
 ## Documentation
