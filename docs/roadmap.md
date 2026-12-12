@@ -84,6 +84,9 @@ and Windows.
 
 - Env and datasets, imitation, self-play RL, search + learned value, evolution; GPU backend when
   the hardware arrives.
+- Adversary for builds (owner, 2026-12-13): a model that learns to compose opponent teams and
+  builds (any fight type) that beat our loadouts, to find their flaws; follows the evolved
+  counter-build stage of the lab loadout search.
 
 ## Later
 
