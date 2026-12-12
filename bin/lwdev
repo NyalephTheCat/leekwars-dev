@@ -210,15 +210,20 @@ def drop_worktree(repo: Path, path: Path) -> None:
     git(repo, "worktree", "remove", "--force", str(path), check=False)
 
 
-def heavy() -> list[str]:
+def heavy(lock: bool = True) -> list[str]:
+    """The heavy wrapper; without the lock it still caps memory (for a check alongside a light
+    job that holds the lock)."""
     h = shutil.which("heavy")
-    return [h, "--"] if h else []
+    if not h:
+        return []
+    return [h, "--"] if lock else [h, "--no-lock", "-m", os.environ.get("HEAVY_MEM", "5G"), "--"]
 
 
-def ci_like_check(path: Path) -> None:
+def ci_like_check(path: Path, lock: bool = True) -> None:
     """What the reusable CI runs (fmt, clippy, tests, wasm builds), outside the umbrella."""
     env = dict(os.environ, CARGO_TARGET_DIR=str(CI_TARGET), RUSTFLAGS="-D warnings",
-               CARGO_TERM_COLOR="always")
+               CARGO_TERM_COLOR="always",
+               CARGO_BUILD_JOBS=os.environ.get("CARGO_BUILD_JOBS", "4"))
     wasm = ""
     ci = path / ".github" / "workflows" / "ci.yml"
     if ci.exists() and (m := re.search(r'wasm-packages:\s*"([^"]*)"', ci.read_text())):
@@ -229,7 +234,7 @@ def ci_like_check(path: Path) -> None:
               "cargo test --workspace --all-features"]
     for p in wasm.split():
         script.append(f"cargo build --target wasm32-unknown-unknown -p {p}")
-    if stream([*heavy(), "bash", "-c", "\n".join(script)], cwd=path, env=env) != 0:
+    if stream([*heavy(lock), "bash", "-c", "\n".join(script)], cwd=path, env=env) != 0:
         raise Stop(f"CI-like check failed; the worktree is kept for a look: {path}")
 
 
@@ -412,7 +417,7 @@ def cmd_bump_pins(a) -> None:
                        f"worktree kept: {wt}")
     if not a.no_check:
         step("CI-like check (heavy)")
-        ci_like_check(wt)
+        ci_like_check(wt, lock=not a.no_lock)
     names = ", ".join(f"{d} {t}" for d, t in sorted(plan.items()))
     git(wt, "add", "Cargo.toml", "Cargo.lock")
     git(wt, "commit", "-q", "-m", f"Depend on {names}")
@@ -465,6 +470,28 @@ def set_versions(manifest: str, version: str) -> str:
     return manifest
 
 
+PATH_DEP_VERSION = re.compile(
+    r'^([A-Za-z0-9_-]+\s*=\s*\{[^}\n]*\bpath\s*=\s*"[^"]+"[^}\n]*?\bversion\s*=\s*)"[^"]+"', re.M)
+PATH_DEP_VERSION_FIRST = re.compile(
+    r'^([A-Za-z0-9_-]+\s*=\s*\{[^}\n]*?\bversion\s*=\s*)"[^"]+"([^}\n]*\bpath\s*=\s*"[^"]+")', re.M)
+
+
+def set_member_versions(wt: Path, version: str) -> list[str]:
+    """Version requirements of path dependencies in the members' own manifests."""
+    changed = []
+    for f in git(wt, "ls-files", "*Cargo.toml").splitlines():
+        if f == "Cargo.toml":
+            continue
+        path = wt / f
+        text = path.read_text()
+        new = PATH_DEP_VERSION.sub(rf'\g<1>"{version}"', text)
+        new = PATH_DEP_VERSION_FIRST.sub(rf'\g<1>"{version}"\g<2>', new)
+        if new != text:
+            path.write_text(new)
+            changed.append(f)
+    return changed
+
+
 def cmd_release(a) -> None:
     repo = repo_path(a.repo)
     step(f"fetch {repo.name}")
@@ -495,6 +522,8 @@ def cmd_release(a) -> None:
         mf = (wt / "Cargo.toml").read_text()
         if workspace_version(mf) != version:
             (wt / "Cargo.toml").write_text(set_versions(mf, version))
+            if members := set_member_versions(wt, version):
+                print(f"  path dependency versions in {len(members)} member manifests")
             run(["cargo", "update", "--workspace", "-q"], cwd=wt)
             meta = json.loads(run(["cargo", "metadata", "--format-version", "1", "--no-deps"],
                                   cwd=wt))
@@ -644,6 +673,8 @@ def main() -> int:
     p.add_argument("--dry-run", action="store_true", help="commit in the worktree, do not push")
     p.add_argument("--no-check", action="store_true", help="skip the CI-like check")
     p.add_argument("--wait", action="store_true", help="wait for CI after pushing")
+    p.add_argument("--no-lock", action="store_true",
+                   help="run the check beside the job holding the heavy lock (5G cap)")
     p.set_defaults(f=cmd_bump_pins)
     p = sub.add_parser("release")
     p.add_argument("repo")

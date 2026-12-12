@@ -98,7 +98,9 @@ just bump-pins leekwars-manager leekwars-lab@v0.3.0
 - **bump-pins**: moves the consumer's pins and aligns the others with what the chosen tags pin
   themselves (one version of each repo in the build), resolves the lockfile outside the
   umbrella, runs the CI checks there under `heavy` (fmt, clippy `-D warnings`, tests, the wasm
-  builds listed in the repo's `ci.yml`), commits `Depend on …` and pushes.
+  builds listed in the repo's `ci.yml`; cargo limited to 4 jobs), commits `Depend on …` and
+  pushes. `--no-lock` runs the check beside a light job holding the heavy lock (memory cap
+  5G instead of the lock).
 
 Order of a change spanning repos: release the dependency, then `bump-pins` each consumer
 (core → leekscript-rs → generator → lab → manager).
