@@ -34,8 +34,9 @@ status:
         [ -d "$r/.git" ] && { echo "== $r ($(git -C "$r" branch --show-current))"; git -C "$r" status --short; } || true; \
     done
 
-# Write <umbrella>/.cargo/config.toml patching local crates (`link true`: shared target dir).
-link shared_target="false":
+# Write <umbrella>/.cargo/config.toml patching local crates, with one shared target directory
+# (`link false`: a target directory per repo).
+link shared_target="true":
     #!/usr/bin/env bash
     set -euo pipefail
     cd "{{umbrella}}"
@@ -68,6 +69,36 @@ link shared_target="false":
 install-tools:
     mkdir -p ~/.local/bin
     for f in "{{justfile_directory()}}"/bin/*; do ln -sfn "$f" ~/.local/bin/"$(basename "$f")"; echo "linked $(basename "$f")"; done
+
+# Prune the shared target directory: artifacts of uninstalled toolchains, then the oldest
+# artifacts until it is under MAX (apparent size; btrfs zstd stores about a third). Takes the
+# heavy lock so that it never deletes under a running build. Needs `cargo install cargo-sweep`.
+sweep max="80GB":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [ -d "{{umbrella}}/target" ] || { echo "no shared target directory yet"; exit 0; }
+    cd "{{umbrella}}/leekwars-core"
+    heavy -- cargo sweep --installed .
+    heavy -- cargo sweep --maxsize {{max}} .
+    du -sh --apparent-size "{{umbrella}}/target"
+
+# Install and enable a weekly systemd user timer running `just sweep` (Monday 04:00, catch-up
+# after downtime).
+install-sweep-timer:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d=~/.config/systemd/user
+    mkdir -p "$d"
+    printf '%s\n' '[Unit]' 'Description=Prune the leekwars shared cargo target directory' \
+        '' '[Service]' 'Type=oneshot' \
+        "Environment=PATH=$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" \
+        "ExecStart=$(command -v just) -f {{justfile()}} sweep" > "$d/leekwars-sweep.service"
+    printf '%s\n' '[Unit]' 'Description=Weekly prune of the leekwars shared cargo target directory' \
+        '' '[Timer]' 'OnCalendar=Mon 04:00' 'Persistent=true' '' '[Install]' 'WantedBy=timers.target' \
+        > "$d/leekwars-sweep.timer"
+    systemctl --user daemon-reload
+    systemctl --user enable --now leekwars-sweep.timer
+    systemctl --user list-timers leekwars-sweep.timer --no-pager
 
 # Build and serve this book locally (needs `cargo install mdbook`).
 book:

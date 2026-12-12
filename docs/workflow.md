@@ -32,8 +32,22 @@ picks up the patches automatically, while CI (no umbrella) uses the published ve
 `just link` only writes patch entries for crates present locally, which keeps the
 "patch not used" warnings down.
 
-Optionally, `just link --shared-target` sets one `build.target-dir` for all repos (less disk,
-shared artefacts) at the cost of cargo's build-directory lock between parallel builds.
+`just link` also sets one `build.target-dir` for all repos, `<umbrella>/target`: the local
+crates every repo patches in are built once, and the separate target directories had grown to
+~160 GB. Parallel builds wait on cargo's build-directory lock, which `heavy` serialises
+anyway. `just link false` goes back to one target directory per repo. Recipes that need a
+built file ask cargo where it is (`cargo metadata … | jq -r .target_directory`) instead of
+assuming `./target`. Give rust-analyzer its own directory
+(`"rust-analyzer.cargo.targetDir": true`) so that the editor's checks do not hold the lock
+during command-line builds.
+
+`just sweep` prunes the shared directory (artifacts of uninstalled toolchains, then the oldest
+ones above 80 GB apparent size, under the heavy lock; needs `cargo install cargo-sweep`);
+`just install-sweep-timer` runs it every Monday at 04:00 (systemd user timer).
+
+A clean CI-like build — without the umbrella's patches — needs a checkout outside the
+umbrella (for example a `git worktree` under `../leekwars-tmp/`); a green local build can
+otherwise hide a dependency that the pinned tags do not have yet.
 
 ## Tooling (D-006)
 

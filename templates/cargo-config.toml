@@ -2,9 +2,9 @@
 # holding all checkouts. Cargo reads config files from every parent directory, so every repo
 # cloned in the umbrella builds against its local siblings; CI (no umbrella) uses crates.io.
 
-# Optional (`just link true`): one shared target directory for all repos.
-# [build]
-# target-dir = "/path/to/leekwars/target"
+# One shared target directory for all repos (the default; `just link false` leaves it out).
+[build]
+target-dir = "/path/to/leekwars/target"
 
 # Crates consumed from crates.io.
 [patch.crates-io]
