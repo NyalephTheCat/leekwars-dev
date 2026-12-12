@@ -8,7 +8,7 @@ umbrella := parent_directory(justfile_directory())
 
 # Public repos, then private ones (cloned only if you have access).
 public_repos := "leekwars-dev leekwars-core leekscript-rs leekwars-generator leekwars-lab leekwars-ml leekwars-viewer leekwars-manager leekwars-verdant"
-private_repos := "leekwars-private"
+private_repos := "leekwars-private leekwars-sprout"
 
 default:
     @just --list --justfile {{justfile()}}
@@ -22,20 +22,40 @@ clone-all:
         else echo "skip    $r (not created or no access)"; fi; \
     done
 
-# Pull every cloned repo (fast-forward only).
-pull-all:
-    cd "{{umbrella}}" && for r in */; do r="${r%/}"; \
-        [ -d "$r/.git" ] && { echo "== $r"; git -C "$r" pull --ff-only; } || true; \
-    done
+lwdev := justfile_directory() / "bin/lwdev"
 
-# Status of every cloned repo.
-status:
-    cd "{{umbrella}}" && for r in */; do r="${r%/}"; \
-        [ -d "$r/.git" ] && { echo "== $r ($(git -C "$r" branch --show-current))"; git -C "$r" status --short; } || true; \
-    done
+# Fast-forward every checkout (a Cargo.lock changed only by the local [patch] is reset first).
+[doc("Fast-forward every checkout (lockfile noise from the local [patch] reset first)")]
+pull-all:
+    {{lwdev}} pull
+
+# Every checkout: branch, sync with origin, local changes, latest tag, CI of HEAD, pins.
+status *args:
+    {{lwdev}} status {{args}}
+
+# Who pins which tag of whom, pins behind the latest tag, conflicting pins.
+pins *args:
+    {{lwdev}} pins {{args}}
+
+# Move REPO's pins (default: every dependency to its latest tag, aligned), check outside the
+# umbrella like CI, commit and push (--dry-run, --no-check, --wait).
+[doc("Move REPO's pins to the latest tags (or DEP@TAG), check like CI outside the umbrella, push")]
+bump-pins repo *args:
+    {{lwdev}} bump-pins {{repo}} {{args}}
+
+# Release REPO: VERSION is X.Y.Z, patch, minor or major (-m "summary", --dry-run). Waits for
+# green CI, bumps the crate versions, waits again, tags, verifies, pushes the tag.
+[doc("Release REPO (X.Y.Z|patch|minor|major): green CI, version bump, tag, verify, push")]
+release repo version *args:
+    {{lwdev}} release {{repo}} {{version}} {{args}}
+
+# Restore Cargo.lock files changed only by the umbrella's [patch].
+reset-locks:
+    {{lwdev}} reset-locks
 
 # Write <umbrella>/.cargo/config.toml patching local crates, with one shared target directory
 # (`link false`: a target directory per repo).
+[doc("Write <umbrella>/.cargo/config.toml: [patch] to local checkouts, shared target dir")]
 link shared_target="true":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -65,7 +85,8 @@ link shared_target="true":
     mv "$tmp" "$out"
     echo "wrote $PWD/$out"
 
-# Link the umbrella's helper scripts (bin/: heavy) into ~/.local/bin.
+# Link the umbrella's helper scripts (bin/: heavy, lwdev) into ~/.local/bin.
+[doc("Link bin/ (heavy, lwdev) into ~/.local/bin")]
 install-tools:
     mkdir -p ~/.local/bin
     for f in "{{justfile_directory()}}"/bin/*; do ln -sfn "$f" ~/.local/bin/"$(basename "$f")"; echo "linked $(basename "$f")"; done
@@ -73,6 +94,7 @@ install-tools:
 # Prune the shared target directory: artifacts of uninstalled toolchains, then the oldest
 # artifacts until it is under MAX (apparent size; btrfs zstd stores about a third). Takes the
 # heavy lock so that it never deletes under a running build. Needs `cargo install cargo-sweep`.
+[doc("Prune the shared target dir (cargo-sweep, under the heavy lock)")]
 sweep max="80GB":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -84,6 +106,7 @@ sweep max="80GB":
 
 # Install and enable a weekly systemd user timer running `just sweep` (Monday 04:00, catch-up
 # after downtime).
+[doc("Install and enable the weekly sweep timer (systemd user, Monday 04:00)")]
 install-sweep-timer:
     #!/usr/bin/env bash
     set -euo pipefail

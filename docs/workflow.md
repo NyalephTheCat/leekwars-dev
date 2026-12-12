@@ -12,19 +12,24 @@ leekwars/
 ├── leekscript-rs/
 ├── leekwars-generator/
 ├── …
-└── leekwars-private/      ← private, LFS
+├── leekwars-private/      ← private, LFS
+├── target/                ← shared cargo target directory (`just link`)
+└── upstream/              ← official checkouts the oracles build from and the specs cite
+                             (leekscript, leek-wars-generator, …); not ours, not committed
 ```
+
+Scratch work, CI-like worktrees (`ci/`) and their target directory (`ci-target/`) live
+next to the umbrella in `../leekwars-tmp/`, outside the `[patch]`.
 
 `just -f leekwars-dev/justfile clone-all` clones every repo that exists (skipping the others);
 `just … link` writes `leekwars/.cargo/config.toml` from
 [`templates/cargo-config.toml`](https://github.com/NyalephTheCat/leekwars-dev/blob/main/templates/cargo-config.toml).
 
-## Dependencies between repos (D-005)
+## Dependencies between repos (D-005, D-041)
 
 | Consumer | How it depends on another repo |
 |---|---|
-| CI, outside users | public crates from **crates.io** (semver); before a crate's first release, a **git dependency pinned by tag** |
-| Private repos | crates.io or git tags, like everyone else |
+| CI, other repos | a **git dependency pinned by tag** (`tag = "v0.2.8", version = "0.2.8"`); nothing is on crates.io yet |
 | Local development | the same manifests, overridden by `[patch]` in the umbrella `.cargo/config.toml`, so every checkout builds against its local siblings |
 
 Cargo reads `.cargo/config.toml` from every parent directory, so any repo inside the umbrella
@@ -53,8 +58,8 @@ otherwise hide a dependency that the pinned tags do not have yet.
 
 - `rust-toolchain.toml` pinned in every repo (stable channel, explicit version); edition 2024.
 - `just` recipes for humans (`just check`, `just test`, `just bench`, `just book`).
-- `cargo xtask` for project automation in Rust (codegen, oracles, data refresh, releases).
-- Shared configs from this repo: `rustfmt.toml`, `clippy.toml`, `deny.toml`.
+- `cargo xtask` for project automation in Rust (codegen, oracles, data refresh).
+- `deny.toml` in every code repo; `bin/` helpers here (`heavy`, `lwdev`).
 
 ## Heavy jobs
 
@@ -72,6 +77,37 @@ The `check`, `test`, `test-private`, `install` and `check-light` recipes of the 
 the lab recipes of the AI repos go through it; elsewhere use `heavy -- <command>`. Without
 `heavy` on the `PATH` (CI) the recipes run their commands directly.
 
+## Releases and pins (D-041)
+
+`bin/lwdev` (linked into `~/.local/bin` by `just install-tools`; recipes in this repo's
+justfile) does what used to be hand-written one-liners, stopping at the first failed step:
+
+```sh
+just status                         # every checkout: sync, changes, latest tag, CI of HEAD, pins
+just pins                           # who pins which tag of whom; stale pins; conflicts
+just release leekwars-generator patch -m "summary"
+just bump-pins leekwars-lab         # every dependency to its latest tag, aligned
+just bump-pins leekwars-manager leekwars-lab@v0.3.0
+```
+
+- **release**: requires green CI on `origin/main`; sets `[workspace.package] version` and the
+  path entries of `[workspace.dependencies]` to the new version in a worktree outside the
+  umbrella, commits `Release X.Y.Z`, pushes, waits for green CI on that commit, tags it
+  (annotated, the commits since the previous tag in the message), checks the tag's commit
+  locally and on the remote, then lists the consumers to bump.
+- **bump-pins**: moves the consumer's pins and aligns the others with what the chosen tags pin
+  themselves (one version of each repo in the build), resolves the lockfile outside the
+  umbrella, runs the CI checks there under `heavy` (fmt, clippy `-D warnings`, tests, the wasm
+  builds listed in the repo's `ci.yml`), commits `Depend on …` and pushes.
+
+Order of a change spanning repos: release the dependency, then `bump-pins` each consumer
+(core → leekscript-rs → generator → lab → manager).
+
+A local build rewrites `Cargo.lock` for the umbrella's patches (`[[patch.unused]]` entries,
+local sources). `just status` shows that as *lock noise* when no manifest changed;
+`just pull-all` and `just reset-locks` restore those lockfiles. Commit lockfiles only from a
+build outside the umbrella (as `lwdev` does).
+
 ## CI
 
 Reusable GitHub workflows live in this repo (`.github/workflows/*.yml`, `on: workflow_call`)
@@ -80,24 +116,21 @@ and are called by every code repo:
 - `rust.yml`: fmt, clippy (`-D warnings`), tests, optional `wasm32` check of WASM-clean crates,
   `cargo-deny` (licences, advisories).
 - `book.yml`: build each repo's mdBook and publish it on GitHub Pages.
-- Release: `release-plz` (changelogs, version bumps, crates.io publishing) and
-  `cargo-semver-checks` before every release.
-- Nightly jobs where relevant (Java oracle parity in the generator and the toolchain).
+
+Not set up (yet): crates.io publishing, `cargo-semver-checks`, nightly oracle jobs.
 
 ## Documentation
 
-Each repo has its own mdBook in `docs/` (design, decisions, usage); API docs go to docs.rs.
-This book covers what spans several repos. Each repo keeps its own decisions log for local
-choices; project-wide decisions live in [this log](decisions.md).
-
-## Tracking
-
-Work is tracked with **GitHub Issues** in each repo and **one GitHub Project** spanning all
-repos, with milestones per roadmap phase (D-024). Docs describe design and decisions, not task
-lists.
+Each repo has its own mdBook in `docs/` (design, decisions, usage). This book covers what spans
+several repos. Each repo keeps its own decisions log for local choices; project-wide decisions
+live in [this log](decisions.md). Progress is tracked in the docs (the [roadmap](roadmap.md),
+per-repo progress pages), not in an issue tracker (D-041).
 
 ## Git conventions
 
-- `main` is always green; work on branches, merge by PR (also when working alone, so CI runs).
+- `main` stays green: run `just check` before pushing; direct pushes are fine for changes
+  checked locally, branches for long work (AI repos: work on `dev`, fast-forward `main` to
+  accepted versions).
+- Releases and pin bumps only through `lwdev` (above).
 - Commit messages: imperative summary line, body explaining why. No co-author trailers.
 - Secrets (`.env`, tokens) are git-ignored everywhere.

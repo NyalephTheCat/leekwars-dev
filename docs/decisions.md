@@ -36,7 +36,7 @@ upstream sources. Upstream code is never committed: the Java oracle is a **fetch
 harness that clones upstream at a pinned commit and applies our own harness code; only our
 harness and the vectors it produces are committed. Official art is never bundled.
 
-## D-005 — Hybrid cross-repo dependencies · 2026-12-08 · accepted
+## D-005 — Hybrid cross-repo dependencies · 2026-12-08 · partly superseded by D-041
 
 Public crates are published on crates.io (semver); before a crate's first release, consumers
 use git dependencies pinned by tag. Locally, an umbrella directory holds all checkouts and a
@@ -148,7 +148,7 @@ use, never bundled.
 `leekwars-private` versions suites, scenarios, models and fight records, large files through
 git LFS (mind the quota: compress, keep re-fetchable data out).
 
-## D-024 — Docs and tracking · 2026-12-08 · accepted
+## D-024 — Docs and tracking · 2026-12-08 · tracking superseded by D-041
 
 One mdBook per repo (`docs/`), published on GitHub Pages; this book for cross-repo topics.
 Work tracked with GitHub Issues and one GitHub Project across repos.
@@ -271,3 +271,24 @@ checkout) are automated in the manager through a logged-in session.
 The owner writes AIs in their own editor (VS Code / Neovim with `lsc lsp`); the manager's web app
 does not embed a LeekScript editor. The WASM toolchain bindings stay available for the viewer and
 other uses.
+
+## D-041 — The process follows practice: tag pins automated, no issue tracker · 2026-12-12 · accepted
+
+Practice since the restart: commits go straight to `main` after local checks, nothing is on
+crates.io, consumers pin git tags bumped by hand, and no GitHub Issues or Project are used.
+Hand-made pins drifted (the manager's CI was red for two days: a lab module missing from the
+pinned tag, hidden locally by the umbrella's `[patch]`) and hand-made releases pushed a wrong
+tag twice. So:
+
+- Cross-repo dependencies stay **git tags** (crates.io stays possible later, D-005); crate
+  versions now **equal the tag** (`Release X.Y.Z` commits).
+- `lwdev` (this repo's `bin/`, `just release|bump-pins|pins|status`) does releases and pin
+  bumps in worktrees outside the umbrella, with every step checked: green CI before and after
+  the version bump, tag verified on the remote, pins aligned with what the pinned tags pin,
+  a CI-like check before pushing a bump.
+- Direct pushes to `main` are fine for single-repo changes checked locally; branches for long
+  work. Progress is tracked in each repo's docs (roadmap, progress pages), not in issues.
+
+Rejected: release-plz and a GitHub Project (unused overhead for one maintainer), a monorepo
+(revisits D-002 for a problem tooling solves).
+

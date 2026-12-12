@@ -1,0 +1,670 @@
+#!/usr/bin/env python3
+"""lwdev: umbrella tools for the leekwars repos (status, pins, releases).
+
+  lwdev status [--no-fetch]          every checkout: branch, sync, changes, tag, CI, pins
+  lwdev pins                         who pins which tag of whom, stale pins, conflicts
+  lwdev bump-pins REPO [DEP[@TAG]..] move REPO's pins (default: every dependency to its
+                                     latest tag, aligned with what those tags pin), check
+                                     it outside the umbrella, commit and push
+  lwdev release REPO VERSION         VERSION: X.Y.Z, patch, minor or major; bumps the crate
+                                     versions, waits for CI, tags, verifies, pushes the tag
+  lwdev pull                         fast-forward every checkout (lockfile noise reset first)
+  lwdev reset-locks                  restore Cargo.lock files changed only by local patching
+
+Every step that writes is checked and the command stops at the first failure. Releases and
+pin bumps never commit from the umbrella checkouts: they work in a git worktree outside the
+umbrella (where the umbrella's [patch] does not apply), under $LWDEV_WORK (default
+<umbrella>/../leekwars-tmp/ci).
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures as cf
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+OWNER = "NyalephTheCat"
+URL = f"https://github.com/{OWNER}/"
+UMBRELLA = Path(__file__).resolve().parent.parent.parent
+WORK = Path(os.environ.get("LWDEV_WORK", UMBRELLA.parent / "leekwars-tmp" / "ci"))
+CI_TARGET = Path(os.environ.get("LWDEV_TARGET", UMBRELLA.parent / "leekwars-tmp" / "ci-target"))
+
+PIN_RE = re.compile(
+    r'^(?P<crate>[A-Za-z0-9_-]+)\s*=\s*\{(?P<body>[^}]*git\s*=\s*"'
+    + re.escape(URL)
+    + r'(?P<repo>[A-Za-z0-9_.-]+?)(?:\.git)?"[^}]*)\}',
+    re.M,
+)
+TAG_RE = re.compile(r'\btag\s*=\s*"([^"]+)"')
+REV_RE = re.compile(r'\brev\s*=\s*"([^"]+)"')
+SEMVER = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+
+
+class Stop(Exception):
+    """A failed step: the command stops here."""
+
+
+# ---------------------------------------------------------------------------------------------
+# helpers
+
+
+def run(cmd, cwd=None, check=True, env=None, quiet=False) -> str:
+    """Run a command and return its stdout; raise Stop with its stderr when it fails."""
+    p = subprocess.run(cmd, cwd=cwd, env=env, text=True, capture_output=True)
+    if check and p.returncode != 0:
+        msg = (p.stderr or p.stdout).strip()
+        raise Stop(f"failed ({p.returncode}): {' '.join(map(str, cmd))}\n{msg}")
+    return p.stdout.rstrip() if not quiet else ""
+
+
+def stream(cmd, cwd=None, env=None) -> int:
+    """Run a command with its output on the terminal; return its exit status."""
+    print(f"  $ {' '.join(map(str, cmd))}", flush=True)
+    return subprocess.run(cmd, cwd=cwd, env=env).returncode
+
+
+def git(repo: Path, *args, check=True) -> str:
+    return run(["git", "-C", str(repo), *args], check=check)
+
+
+def step(msg: str):
+    print(f"== {msg}", flush=True)
+
+
+def repos() -> list[Path]:
+    return sorted(p for p in UMBRELLA.iterdir() if (p / ".git").exists())
+
+
+def rust_repos() -> list[Path]:
+    return [p for p in repos() if (p / "Cargo.toml").exists()]
+
+
+def repo_path(name: str) -> Path:
+    p = UMBRELLA / name
+    if not (p / ".git").exists():
+        names = ", ".join(r.name for r in repos())
+        raise Stop(f"no checkout {name} in {UMBRELLA} (have: {names})")
+    return p
+
+
+def vkey(tag: str):
+    m = SEMVER.match(tag)
+    return tuple(int(x) for x in m.groups()) if m else (-1, -1, -1)
+
+
+def tags(repo: Path) -> list[str]:
+    """Release tags, newest first."""
+    ts = [t for t in git(repo, "tag", "-l", "v*").split() if SEMVER.match(t)]
+    return sorted(ts, key=vkey, reverse=True)
+
+
+def latest_tag(repo: Path) -> str | None:
+    ts = tags(repo)
+    return ts[0] if ts else None
+
+
+def show(repo: Path, rev: str, path: str) -> str | None:
+    p = subprocess.run(
+        ["git", "-C", str(repo), "show", f"{rev}:{path}"], text=True, capture_output=True
+    )
+    return p.stdout if p.returncode == 0 else None
+
+
+def pins_of(manifest: str | None) -> dict[str, dict]:
+    """Git pins of a manifest: {repo: {"tags": {..}, "revs": {..}, "crates": [..]}}."""
+    out: dict[str, dict] = {}
+    for m in PIN_RE.finditer(manifest or ""):
+        e = out.setdefault(m["repo"], {"tags": set(), "revs": set(), "crates": []})
+        e["crates"].append(m["crate"])
+        if t := TAG_RE.search(m["body"]):
+            e["tags"].add(t.group(1))
+        if r := REV_RE.search(m["body"]):
+            e["revs"].add(r.group(1))
+    return out
+
+
+def pins_at(repo: Path, rev: str) -> dict[str, dict]:
+    return pins_of(show(repo, rev, "Cargo.toml"))
+
+
+def section(text: str, name: str) -> tuple[int, int] | None:
+    """Span of a TOML table's body ([name] up to the next table header)."""
+    m = re.search(rf"^\[{re.escape(name)}\]\s*$", text, re.M)
+    if not m:
+        return None
+    n = re.search(r"^\[", text[m.end():], re.M)
+    return m.end(), (m.end() + n.start()) if n else len(text)
+
+
+def workspace_version(manifest: str | None) -> str | None:
+    if not manifest or not (s := section(manifest, "workspace.package")):
+        return None
+    m = re.search(r'^version\s*=\s*"([^"]+)"', manifest[s[0]:s[1]], re.M)
+    return m.group(1) if m else None
+
+
+def gh_ci(repo: str, sha: str) -> dict | None:
+    """The `ci` workflow's latest run for a commit, or None."""
+    try:
+        out = run(["gh", "run", "list", "-R", f"{OWNER}/{repo}", "--commit", sha,
+                   "--workflow", "ci.yml", "--limit", "1",
+                   "--json", "databaseId,status,conclusion,url"])
+    except Stop:
+        return None
+    runs = json.loads(out or "[]")
+    return runs[0] if runs else None
+
+
+def has_ci(repo: Path) -> bool:
+    return (repo / ".github" / "workflows" / "ci.yml").exists()
+
+
+def wait_ci(repo: Path, sha: str, appear_timeout=180) -> None:
+    """Wait for the ci workflow on SHA and require success."""
+    t0 = time.time()
+    r = gh_ci(repo.name, sha)
+    while r is None:
+        if time.time() - t0 > appear_timeout:
+            raise Stop(f"no CI run for {sha[:7]} after {appear_timeout}s")
+        time.sleep(10)
+        r = gh_ci(repo.name, sha)
+    if r["status"] != "completed":
+        print(f"  waiting for CI on {sha[:7]}: {r['url']}", flush=True)
+        subprocess.run(["gh", "run", "watch", str(r["databaseId"]), "-R",
+                        f"{OWNER}/{repo.name}", "--exit-status", "--interval", "20"],
+                       capture_output=True)
+        r = gh_ci(repo.name, sha)
+    if not r or r.get("conclusion") != "success":
+        raise Stop(f"CI on {sha[:7]} is {r and r.get('conclusion')}: {r and r.get('url')}")
+    print(f"  CI green on {sha[:7]}", flush=True)
+
+
+def lock_noise(repo: Path) -> bool:
+    """Cargo.lock modified while no manifest is: a change made by the umbrella's [patch]."""
+    st = git(repo, "status", "--porcelain").splitlines()
+    files = [l[3:] for l in st]
+    return "Cargo.lock" in files and not any(f.endswith("Cargo.toml") for f in files)
+
+
+def worktree(repo: Path, rev: str, label: str) -> Path:
+    """A fresh detached worktree of REPO at REV outside the umbrella."""
+    WORK.mkdir(parents=True, exist_ok=True)
+    path = WORK / f"{repo.name}-{label}"
+    if path.exists():
+        git(repo, "worktree", "remove", "--force", str(path), check=False)
+        if path.exists():
+            raise Stop(f"{path} exists and is not a worktree of {repo.name}; move it away")
+    git(repo, "worktree", "prune")
+    git(repo, "worktree", "add", "--detach", str(path), rev)
+    return path
+
+
+def drop_worktree(repo: Path, path: Path) -> None:
+    git(repo, "worktree", "remove", "--force", str(path), check=False)
+
+
+def heavy() -> list[str]:
+    h = shutil.which("heavy")
+    return [h, "--"] if h else []
+
+
+def ci_like_check(path: Path) -> None:
+    """What the reusable CI runs (fmt, clippy, tests, wasm builds), outside the umbrella."""
+    env = dict(os.environ, CARGO_TARGET_DIR=str(CI_TARGET), RUSTFLAGS="-D warnings",
+               CARGO_TERM_COLOR="always")
+    wasm = ""
+    ci = path / ".github" / "workflows" / "ci.yml"
+    if ci.exists() and (m := re.search(r'wasm-packages:\s*"([^"]*)"', ci.read_text())):
+        wasm = m.group(1)
+    script = ["set -euo pipefail",
+              "cargo fmt --all --check",
+              "cargo clippy --workspace --all-targets --all-features",
+              "cargo test --workspace --all-features"]
+    for p in wasm.split():
+        script.append(f"cargo build --target wasm32-unknown-unknown -p {p}")
+    if stream([*heavy(), "bash", "-c", "\n".join(script)], cwd=path, env=env) != 0:
+        raise Stop(f"CI-like check failed; the worktree is kept for a look: {path}")
+
+
+def ff_local(repo: Path) -> None:
+    """Fast-forward the umbrella checkout if that is safe."""
+    if lock_noise(repo):
+        git(repo, "checkout", "--", "Cargo.lock")
+    if git(repo, "status", "--porcelain", "--untracked-files=no"):
+        print(f"  {repo.name}: local changes, not pulled (git pull --ff-only when ready)")
+        return
+    if git(repo, "branch", "--show-current") != "main":
+        print(f"  {repo.name}: not on main, not pulled")
+        return
+    p = subprocess.run(["git", "-C", str(repo), "pull", "-q", "--ff-only"],
+                       text=True, capture_output=True)
+    print(f"  {repo.name}: " + ("pulled" if p.returncode == 0 else
+                                 f"not pulled: {p.stderr.strip().splitlines()[-1:]}"))
+
+
+# ---------------------------------------------------------------------------------------------
+# pins
+
+
+def pin_report(fetch=True) -> tuple[list[tuple], list[str], dict[str, tuple]]:
+    """Rows (consumer, dep, pinned, latest, behind), conflicts, unreleased {repo: (tag, n)}."""
+    rr = {r.name: r for r in rust_repos()}
+    if fetch:
+        with cf.ThreadPoolExecutor(8) as ex:
+            list(ex.map(lambda r: git(r, "fetch", "-q", "--tags", "origin", check=False),
+                        rr.values()))
+    rows, conflicts = [], []
+    unreleased = {}
+    for name, r in rr.items():
+        t = latest_tag(r)
+        n = int(git(r, "rev-list", "--count", f"{t}..origin/main" if t else "origin/main",
+                    check=False) or 0)
+        unreleased[name] = (t, n)
+    for name, r in rr.items():
+        own = pins_at(r, "origin/main")
+        seen: dict[str, set[str]] = {d: set(e["tags"]) | set(e["revs"]) for d, e in own.items()}
+        for dep, e in sorted(own.items()):
+            pinned = ",".join(sorted(e["tags"] | e["revs"]))
+            latest = unreleased.get(dep, (None, 0))[0]
+            behind = ""
+            if dep in rr and len(e["tags"]) == 1 and latest:
+                behind = git(rr[dep], "rev-list", "--count", f"{next(iter(e['tags']))}..{latest}",
+                             check=False)
+            if e["revs"]:
+                conflicts.append(f"{name} pins {dep} by revision ({pinned}), not by tag")
+            if len(e["tags"] | e["revs"]) > 1:
+                conflicts.append(f"{name} pins several versions of {dep}: {pinned}")
+            rows.append((name, dep, pinned, latest or "-", behind))
+            # What that dependency's tag pins in turn must agree with this consumer.
+            if dep in rr and len(e["tags"]) == 1:
+                for sub, se in pins_at(rr[dep], next(iter(e["tags"]))).items():
+                    for v in se["tags"] | se["revs"]:
+                        seen.setdefault(sub, set()).add(v)
+                        if sub in own and v not in (own[sub]["tags"] | own[sub]["revs"]):
+                            conflicts.append(
+                                f"{name}: {dep} {pinned} pins {sub} {v}, "
+                                f"{name} pins {sub} {','.join(sorted(own[sub]['tags']))}")
+        for sub, vs in seen.items():
+            if len(vs) > 1 and sub not in own:
+                conflicts.append(f"{name}: its dependencies pin several versions of {sub}: "
+                                 f"{','.join(sorted(vs))} (built twice)")
+    return rows, sorted(set(conflicts)), unreleased
+
+
+def cmd_pins(a) -> None:
+    rows, conflicts, unreleased = pin_report(fetch=not a.no_fetch)
+    w = [max(len(str(r[i])) for r in rows + [("consumer", "dependency", "pinned", "latest")])
+         for i in range(4)]
+    print(f"{'consumer':<{w[0]}}  {'dependency':<{w[1]}}  {'pinned':<{w[2]}}  "
+          f"{'latest':<{w[3]}}  behind")
+    for c, d, p, l, b in rows:
+        mark = f"{b} commits" if b and b != "0" else ("" if b == "0" else "?")
+        print(f"{c:<{w[0]}}  {d:<{w[1]}}  {p:<{w[2]}}  {l:<{w[3]}}  {mark}")
+    print()
+    print("unreleased commits on main (since the latest tag):")
+    for name, (t, n) in sorted(unreleased.items()):
+        print(f"  {name:<20} {t or '(no tag)':<9} +{n}")
+    if conflicts:
+        print("\nconflicts:")
+        for c in conflicts:
+            print(f"  ! {c}")
+
+
+# ---------------------------------------------------------------------------------------------
+# bump-pins
+
+
+def cmd_bump_pins(a) -> None:
+    consumer = repo_path(a.repo)
+    rr = {r.name: r for r in rust_repos()}
+    step(f"fetch {consumer.name} and its dependencies")
+    for r in rr.values():
+        git(r, "fetch", "-q", "--tags", "origin", check=False)
+    own = pins_at(consumer, "origin/main")
+    if not own:
+        raise Stop(f"{consumer.name} pins no repo of {OWNER}")
+
+    target: dict[str, str] = {}
+    explicit: set[str] = set()
+    for spec in a.deps or []:
+        dep, _, tag = spec.partition("@")
+        if dep not in own:
+            raise Stop(f"{consumer.name} does not depend on {dep} (it pins: {', '.join(own)})")
+        tag = tag or latest_tag(rr[dep])
+        if tag not in tags(rr[dep]):
+            raise Stop(f"{dep} has no tag {tag}")
+        target[dep] = tag
+        explicit.add(dep)
+    if not a.deps:
+        for dep in own:
+            if dep in rr and (t := latest_tag(rr[dep])):
+                target[dep] = t
+        explicit = set(target)
+
+    # Align the other pins with what the chosen tags pin (one version of each repo).
+    changed = True
+    while changed:
+        changed = False
+        for dep, tag in list(target.items()):
+            for sub, se in pins_at(rr[dep], tag).items():
+                if sub not in own or len(se["tags"]) != 1:
+                    continue
+                want = next(iter(se["tags"]))
+                have = target.get(sub)
+                if have == want:
+                    continue
+                if have is not None and sub in explicit and not a.deps:
+                    # Default mode: the dependency's tag lags; prefer agreeing with it.
+                    if vkey(want) < vkey(have):
+                        print(f"  note: {dep} {tag} pins {sub} {want}; {sub} {have} is newer "
+                              f"but {consumer.name} must agree with {dep}: using {want} "
+                              f"(bump {dep}'s pins and release it to move further)")
+                    target[sub] = want
+                    explicit.discard(sub)
+                    changed = True
+                elif have is not None and sub in explicit:
+                    raise Stop(f"{dep} {tag} pins {sub} {want} but you asked for {sub} {have}")
+                else:
+                    target[sub] = want
+                    changed = True
+
+    plan = {d: t for d, t in target.items() if own[d]["tags"] != {t} or own[d]["revs"]}
+    if not plan:
+        print(f"{consumer.name}: pins already up to date")
+        return
+    for d, t in sorted(plan.items()):
+        old = ",".join(sorted(own[d]["tags"] | own[d]["revs"]))
+        print(f"  {d}: {old} -> {t}")
+
+    step("worktree outside the umbrella")
+    wt = worktree(consumer, "origin/main", "pins")
+    text = (wt / "Cargo.toml").read_text()
+
+    def repl(m: re.Match) -> str:
+        dep = m["repo"]
+        if dep not in plan:
+            return m.group(0)
+        tag = plan[dep]
+        line = m.group(0)
+        line = REV_RE.sub(f'tag = "{tag}"', line)
+        line = TAG_RE.sub(f'tag = "{tag}"', line)
+        ver = workspace_version(show(rr[dep], tag, "Cargo.toml"))
+        if ver:
+            line = re.sub(r'\bversion\s*=\s*"[^"]+"', f'version = "{ver}"', line)
+        return line
+
+    (wt / "Cargo.toml").write_text(PIN_RE.sub(repl, text))
+    print(run(["git", "-C", str(wt), "diff", "--stat"]))
+    step("resolve the lockfile")
+    run(["cargo", "metadata", "--format-version", "1"], cwd=wt, quiet=True)
+    lock = (wt / "Cargo.lock").read_text()
+    for d in plan:
+        vs = set(re.findall(rf"git\+{re.escape(URL + d)}\?(?:tag|rev)=([^#\"]+)", lock))
+        if len(vs) > 1:
+            raise Stop(f"the lockfile holds several versions of {d}: {', '.join(sorted(vs))}; "
+                       f"worktree kept: {wt}")
+    if not a.no_check:
+        step("CI-like check (heavy)")
+        ci_like_check(wt)
+    names = ", ".join(f"{d} {t}" for d, t in sorted(plan.items()))
+    git(wt, "add", "Cargo.toml", "Cargo.lock")
+    git(wt, "commit", "-q", "-m", f"Depend on {names}")
+    sha = git(wt, "rev-parse", "HEAD")
+    print(f"  committed {sha[:7]}: Depend on {names}")
+    if a.dry_run:
+        print(f"dry run: not pushed; worktree kept: {wt}")
+        return
+    step("push")
+    git(wt, "push", "-q", "origin", "HEAD:main")
+    drop_worktree(consumer, wt)
+    ff_local(consumer)
+    if a.wait:
+        wait_ci(consumer, sha)
+    print(f"done: {consumer.name} {sha[:7]}")
+
+
+# ---------------------------------------------------------------------------------------------
+# release
+
+
+def next_version(current: str | None, spec: str) -> str:
+    if SEMVER.match(spec):
+        return spec.lstrip("v")
+    if not current:
+        raise Stop("no previous tag: give an explicit version X.Y.Z")
+    x, y, z = vkey(current)
+    if spec == "patch":
+        return f"{x}.{y}.{z + 1}"
+    if spec == "minor":
+        return f"{x}.{y + 1}.0"
+    if spec == "major":
+        return f"{x + 1}.0.0"
+    raise Stop(f"version must be X.Y.Z, patch, minor or major, not {spec}")
+
+
+def set_versions(manifest: str, version: str) -> str:
+    """[workspace.package] version and the version of [workspace.dependencies] path entries."""
+    s = section(manifest, "workspace.package")
+    if not s:
+        raise Stop("no [workspace.package] in Cargo.toml")
+    body = re.sub(r'^(version\s*=\s*)"[^"]+"', rf'\g<1>"{version}"', manifest[s[0]:s[1]],
+                  count=1, flags=re.M)
+    manifest = manifest[:s[0]] + body + manifest[s[1]:]
+    if d := section(manifest, "workspace.dependencies"):
+        body = manifest[d[0]:d[1]]
+        body = re.sub(r'^([A-Za-z0-9_-]+\s*=\s*\{[^}\n]*\bpath\s*=\s*"[^"]+"[^}\n]*?\bversion\s*=\s*)"[^"]+"',
+                      rf'\g<1>"{version}"', body, flags=re.M)
+        manifest = manifest[:d[0]] + body + manifest[d[1]:]
+    return manifest
+
+
+def cmd_release(a) -> None:
+    repo = repo_path(a.repo)
+    step(f"fetch {repo.name}")
+    git(repo, "fetch", "-q", "--tags", "origin")
+    prev = latest_tag(repo)
+    version = next_version(prev, a.version)
+    tag = f"v{version}"
+    if prev and vkey(tag) <= vkey(prev):
+        raise Stop(f"{tag} is not after the latest tag {prev}")
+    if tag in tags(repo) or git(repo, "ls-remote", "--tags", "origin", f"refs/tags/{tag}"):
+        raise Stop(f"tag {tag} already exists")
+    base = git(repo, "rev-parse", "origin/main")
+    since = git(repo, "log", "--format=%s", f"{prev}..{base}" if prev else base).splitlines()
+    if prev and not since:
+        raise Stop(f"nothing to release: origin/main is {prev}")
+    print(f"  {repo.name}: {prev or '(none)'} -> {tag}, {len(since)} commits")
+    ci = has_ci(repo)
+    if ci:
+        step(f"CI of origin/main {base[:7]}")
+        wait_ci(repo, base)
+    elif not a.allow_no_ci:
+        raise Stop(f"{repo.name} has no ci workflow; pass --allow-no-ci to tag without CI")
+
+    sha = base
+    if (repo / "Cargo.toml").exists():
+        step("version bump in a worktree outside the umbrella")
+        wt = worktree(repo, base, "release")
+        mf = (wt / "Cargo.toml").read_text()
+        if workspace_version(mf) != version:
+            (wt / "Cargo.toml").write_text(set_versions(mf, version))
+            run(["cargo", "update", "--workspace", "-q"], cwd=wt)
+            meta = json.loads(run(["cargo", "metadata", "--format-version", "1", "--no-deps"],
+                                  cwd=wt))
+            ws = {p["name"]: p["version"] for p in meta["packages"]}
+            stale = [n for n, v in ws.items() if v != version and n != "xtask"]
+            if stale:
+                print(f"  note: members with their own version (unchanged): {', '.join(stale)}")
+            git(wt, "add", "-A")
+            git(wt, "commit", "-q", "-m", f"Release {version}")
+            sha = git(wt, "rev-parse", "HEAD")
+            print(f"  committed {sha[:7]}: Release {version}")
+            if a.dry_run:
+                print(f"dry run: stop before pushing; worktree kept: {wt}")
+                return
+            step("push the release commit")
+            git(wt, "push", "-q", "origin", "HEAD:main")
+            sha = git(wt, "rev-parse", "HEAD")
+            if ci:
+                step(f"CI of the release commit {sha[:7]}")
+                wait_ci(repo, sha)
+        drop_worktree(repo, wt)
+    elif a.dry_run:
+        print("dry run: stop before tagging")
+        return
+
+    step(f"tag {tag} on {sha[:7]}")
+    git(repo, "fetch", "-q", "origin")
+    if git(repo, "rev-parse", "origin/main") != sha:
+        raise Stop(f"origin/main moved past {sha[:7]}; tag it by hand after checking")
+    subject = f"{tag}: {a.message}" if a.message else tag
+    body = "\n".join(f"- {s}" for s in since)
+    git(repo, "tag", "-a", tag, sha, "-m", subject + ("\n\n" + body if body else ""))
+    if git(repo, "rev-list", "-n", "1", tag) != sha:
+        git(repo, "tag", "-d", tag)
+        raise Stop(f"{tag} does not point at {sha[:7]}; deleted it locally")
+    git(repo, "push", "-q", "origin", f"refs/tags/{tag}")
+    remote = git(repo, "ls-remote", "origin", f"refs/tags/{tag}^{{}}").split()
+    if not remote or remote[0] != sha:
+        raise Stop(f"remote {tag} is {remote[:1]}, expected {sha}: check by hand")
+    print(f"  pushed {tag} -> {sha[:7]} (verified on the remote)")
+    ff_local(repo)
+    users = [r.name for r in rust_repos() if repo.name in pins_at(r, "origin/main")]
+    if users:
+        print(f"consumers to bump: " + ", ".join(f"just bump-pins {u}" for u in users))
+
+
+# ---------------------------------------------------------------------------------------------
+# status, pull, reset-locks
+
+
+def repo_status(r: Path, fetch: bool) -> dict:
+    if fetch:
+        git(r, "fetch", "-q", "--tags", "origin", check=False)
+    s: dict = {"name": r.name}
+    s["branch"] = git(r, "branch", "--show-current", check=False) or "(detached)"
+    ab = git(r, "rev-list", "--left-right", "--count", "@{u}...HEAD", check=False).split()
+    s["behind"], s["ahead"] = (int(ab[0]), int(ab[1])) if len(ab) == 2 else (None, None)
+    st = git(r, "status", "--porcelain", check=False).splitlines()
+    s["noise"] = lock_noise(r)
+    s["changed"] = len([l for l in st if not l.startswith("??")]) - (1 if s["noise"] else 0)
+    s["untracked"] = len([l for l in st if l.startswith("??")])
+    s["stashes"] = len(git(r, "stash", "list", check=False).splitlines())
+    s["worktrees"] = len([l for l in git(r, "worktree", "list", "--porcelain",
+                                         check=False).splitlines() if l.startswith("worktree ")]) - 1
+    t = latest_tag(r)
+    s["tag"] = t
+    s["since"] = int(git(r, "rev-list", "--count", f"{t}..HEAD" if t else "HEAD", check=False) or 0)
+    sha = git(r, "rev-parse", "HEAD", check=False)
+    s["ci"] = None
+    if has_ci(r):
+        c = gh_ci(r.name, sha)
+        s["ci"] = "none" if c is None else (c["conclusion"] or c["status"])
+    return s
+
+
+def cmd_status(a) -> None:
+    with cf.ThreadPoolExecutor(8) as ex:
+        rows = list(ex.map(lambda r: repo_status(r, not a.no_fetch), repos()))
+    w = max(len(s["name"]) for s in rows)
+    for s in rows:
+        sync = ("no upstream" if s["behind"] is None else
+                "in sync" if s["behind"] == s["ahead"] == 0 else
+                f"ahead {s['ahead']}, behind {s['behind']}" if s["ahead"] and s["behind"] else
+                f"ahead {s['ahead']}" if s["ahead"] else f"behind {s['behind']}")
+        bits = [f"{s['branch']:<8}", f"{sync:<20}"]
+        work = []
+        if s["changed"] > 0:
+            work.append(f"{s['changed']} changed")
+        if s["noise"]:
+            work.append("lock noise")
+        if s["untracked"]:
+            work.append(f"{s['untracked']} untracked")
+        if s["stashes"]:
+            work.append(f"{s['stashes']} stash")
+        if s["worktrees"] > 0:
+            work.append(f"{s['worktrees']} worktree")
+        bits.append(f"{', '.join(work) or 'clean':<34}")
+        tag = (s["tag"] + (f" +{s['since']}" if s["since"] else "")) if s["tag"] else "no tag"
+        bits.append(f"{tag:<12}")
+        if s["ci"] is not None:
+            bits.append(f"ci {s['ci']}")
+        print(f"{s['name']:<{w}}  " + "  ".join(bits))
+    rows_p, conflicts, _ = pin_report(fetch=False)
+    stale = [r for r in rows_p if r[4] and r[4] != "0"]
+    print()
+    print(f"pins: {len(stale)} behind the latest tag, {len(conflicts)} conflicts (lwdev pins)")
+    h = subprocess.run(["heavy", "--status"], text=True, capture_output=True) \
+        if shutil.which("heavy") else None
+    if h:
+        print("heavy: " + (h.stdout.strip().replace("\n", " ") or "free"))
+
+
+def cmd_pull(a) -> None:
+    def one(r: Path) -> str:
+        if lock_noise(r):
+            git(r, "checkout", "--", "Cargo.lock")
+        p = subprocess.run(["git", "-C", str(r), "pull", "-q", "--ff-only"],
+                           text=True, capture_output=True)
+        if p.returncode == 0:
+            return f"{r.name}: ok"
+        return f"{r.name}: NOT pulled: {(p.stderr.strip().splitlines() or ['?'])[-1]}"
+    with cf.ThreadPoolExecutor(8) as ex:
+        for line in ex.map(one, repos()):
+            print(line)
+
+
+def cmd_reset_locks(a) -> None:
+    for r in rust_repos():
+        if lock_noise(r):
+            git(r, "checkout", "--", "Cargo.lock")
+            print(f"{r.name}: Cargo.lock restored")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="lwdev", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("status")
+    p.add_argument("--no-fetch", action="store_true")
+    p.set_defaults(f=cmd_status)
+    p = sub.add_parser("pins")
+    p.add_argument("--no-fetch", action="store_true")
+    p.set_defaults(f=cmd_pins)
+    p = sub.add_parser("bump-pins")
+    p.add_argument("repo")
+    p.add_argument("deps", nargs="*", help="DEP or DEP@TAG (default: every dependency, latest)")
+    p.add_argument("--dry-run", action="store_true", help="commit in the worktree, do not push")
+    p.add_argument("--no-check", action="store_true", help="skip the CI-like check")
+    p.add_argument("--wait", action="store_true", help="wait for CI after pushing")
+    p.set_defaults(f=cmd_bump_pins)
+    p = sub.add_parser("release")
+    p.add_argument("repo")
+    p.add_argument("version", help="X.Y.Z, patch, minor or major")
+    p.add_argument("-m", "--message", help="one-line summary for the tag")
+    p.add_argument("--dry-run", action="store_true", help="stop before pushing anything")
+    p.add_argument("--allow-no-ci", action="store_true")
+    p.set_defaults(f=cmd_release)
+    sub.add_parser("pull").set_defaults(f=cmd_pull)
+    sub.add_parser("reset-locks").set_defaults(f=cmd_reset_locks)
+    a = ap.parse_args()
+    try:
+        a.f(a)
+    except Stop as e:
+        print(f"STOP: {e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
