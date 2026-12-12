@@ -64,6 +64,11 @@ link shared_target="false":
     mv "$tmp" "$out"
     echo "wrote $PWD/$out"
 
+# Link the umbrella's helper scripts (bin/: heavy) into ~/.local/bin.
+install-tools:
+    mkdir -p ~/.local/bin
+    for f in "{{justfile_directory()}}"/bin/*; do ln -sfn "$f" ~/.local/bin/"$(basename "$f")"; echo "linked $(basename "$f")"; done
+
 # Build and serve this book locally (needs `cargo install mdbook`).
 book:
     cd "{{justfile_directory()}}" && mdbook serve --open

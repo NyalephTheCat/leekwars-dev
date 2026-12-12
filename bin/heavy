@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# heavy: run a heavy job (lab match/gate/tune, Java oracle, big cargo build) so that it can
+# neither starve the desktop nor race another heavy job on this machine.
+#
+#   heavy [options] [--] command [args...]
+#
+# - One heavy job at a time machine-wide: a lock in $XDG_RUNTIME_DIR; later jobs wait (and say
+#   who holds it). Nested calls (a heavy recipe calling another) do not wait on themselves.
+# - The job runs in its own systemd user scope with a memory cap and no swap (zram is RAM too):
+#   when it overruns, the kernel kills the job, not Steam or the editor.
+# - Low CPU and I/O priority.
+#
+# Options:
+#   -m, --mem SIZE    memory cap (default $HEAVY_MEM or 7G)
+#   --no-lock         cap only, do not take the lock (light runs alongside a heavy one)
+#   --no-wait         fail at once (exit 75) instead of waiting for the lock
+#   --status          show the lock holder and exit
+#
+# Without systemd (CI), the command runs uncapped under the lock.
+
+set -uo pipefail
+
+mem="${HEAVY_MEM:-7G}"
+lock=1
+wait=1
+dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+lockfile="$dir/leekwars-heavy.lock"
+infofile="$dir/leekwars-heavy.info"
+
+holder() {
+    if [ -s "$infofile" ]; then
+        local pid
+        pid=$(sed -n 's/^pid=//p' "$infofile")
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            sed -n 's/^\(cmd\|since\|cwd\)=/  \1: /p' "$infofile"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -m|--mem) mem="$2"; shift 2 ;;
+        --mem=*) mem="${1#--mem=}"; shift ;;
+        --no-lock) lock=0; shift ;;
+        --no-wait) wait=0; shift ;;
+        --status)
+            if holder; then exit 0; else echo "heavy: free"; exit 0; fi ;;
+        -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        --) shift; break ;;
+        -*) echo "heavy: unknown option $1" >&2; exit 2 ;;
+        *) break ;;
+    esac
+done
+[ $# -gt 0 ] || { echo "usage: heavy [options] [--] command [args...]" >&2; exit 2; }
+
+# Nested in a heavy job: already locked and inside its scope and cap.
+[ "${HEAVY_HELD:-0}" = 1 ] && exec "$@"
+
+if [ "$lock" = 1 ]; then
+    exec 9>>"$lockfile"
+    if ! flock -n 9; then
+        if [ "$wait" = 0 ]; then
+            echo "heavy: busy" >&2; holder >&2; exit 75
+        fi
+        echo "heavy: waiting for the running heavy job:" >&2
+        holder >&2 || true
+        flock 9
+    fi
+    printf 'pid=%s\ncmd=%s\nsince=%s\ncwd=%s\n' "$$" "$*" "$(date '+%F %T')" "$PWD" > "$infofile"
+    export HEAVY_HELD=1
+fi
+
+if command -v systemd-run >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    systemd-run --user --scope --quiet --collect \
+        -p MemoryMax="$mem" -p MemorySwapMax=0 -p CPUWeight=50 -p IOWeight=50 \
+        -- nice -n 10 "$@"
+    status=$?
+else
+    nice -n 10 "$@"
+    status=$?
+fi
+
+if [ "$status" = 137 ]; then
+    echo "heavy: the job was killed (SIGKILL): most likely its memory cap ($mem); raise it with -m or HEAVY_MEM" >&2
+fi
+exit "$status"

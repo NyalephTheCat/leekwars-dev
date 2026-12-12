@@ -42,6 +42,22 @@ shared artefacts) at the cost of cargo's build-directory lock between parallel b
 - `cargo xtask` for project automation in Rust (codegen, oracles, data refresh, releases).
 - Shared configs from this repo: `rustfmt.toml`, `clippy.toml`, `deny.toml`.
 
+## Heavy jobs
+
+The development machine has 14 GB of RAM shared with the desktop, and parallel lab gates,
+Java oracles and cargo builds have triggered the OOM killer on desktop applications.
+`bin/heavy` (linked into `~/.local/bin` by `just install-tools`) runs a command as a heavy job:
+
+- **one at a time machine-wide**: a lock in `$XDG_RUNTIME_DIR`; later jobs wait and print
+  the holder (`heavy --status`); nested calls run inside the outer job;
+- **in a memory-capped systemd user scope** (`MemoryMax`, default 7G, `-m`/`HEAVY_MEM`; no
+  swap, since the swap is zram): an overrun kills the job, not the desktop;
+- at low CPU and I/O priority.
+
+The `check`, `test`, `test-private`, `install` and `check-light` recipes of the code repos and
+the lab recipes of the AI repos go through it; elsewhere use `heavy -- <command>`. Without
+`heavy` on the `PATH` (CI) the recipes run their commands directly.
+
 ## CI
 
 Reusable GitHub workflows live in this repo (`.github/workflows/*.yml`, `on: workflow_call`)
