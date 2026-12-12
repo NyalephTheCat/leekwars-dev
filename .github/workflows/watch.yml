@@ -1,0 +1,27 @@
+# Daily watch of the upstreams our parity work follows (official LeekScript, official fight
+# generator, game data): opens or updates issues labelled `watch` in this repo.
+# Script: .github/scripts/watch.py (run it locally with --dry-run).
+name: watch
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Watch upstreams
+        run: python3 .github/scripts/watch.py
+        env:
+          GH_TOKEN: ${{ github.token }}
