@@ -85,11 +85,26 @@ link shared_target="true":
     mv "$tmp" "$out"
     echo "wrote $PWD/$out"
 
-# Link the umbrella's helper scripts (bin/: heavy, lwdev) into ~/.local/bin.
-[doc("Link bin/ (heavy, lwdev) into ~/.local/bin")]
+# Link the umbrella's helper scripts (bin/: heavy, lwdev) into ~/.local/bin, and lab, lw and
+# lsc to bin/lwshim (rebuilt when their sources move; see the script)
+[doc("Link bin/ (heavy, lwdev) and the lab/lw/lsc shims into ~/.local/bin")]
 install-tools:
+    #!/usr/bin/env bash
+    set -euo pipefail
     mkdir -p ~/.local/bin
-    for f in "{{justfile_directory()}}"/bin/*; do ln -sfn "$f" ~/.local/bin/"$(basename "$f")"; echo "linked $(basename "$f")"; done
+    for f in "{{justfile_directory()}}"/bin/*; do
+        [ -f "$f" ] && [ -x "$f" ] && [ "$(basename "$f")" != lwshim ] || continue
+        ln -sfn "$f" ~/.local/bin/"$(basename "$f")"; echo "linked $(basename "$f")"
+    done
+    # lab, lw and lsc: the self-rebuilding shim (bin/lwshim); a plain binary there is kept aside.
+    for t in lab lw lsc; do
+        dest=~/.local/bin/$t
+        if [ -e "$dest" ] && [ ! -L "$dest" ]; then
+            mv "$dest" "{{umbrella}}/../leekwars-tmp/$t.before-shim"
+            echo "kept the former $t as ../leekwars-tmp/$t.before-shim"
+        fi
+        ln -sfn "{{justfile_directory()}}/bin/lwshim" "$dest"; echo "linked $t (lwshim)"
+    done
 
 # Prune the shared target directory: artifacts of uninstalled toolchains, then the oldest
 # artifacts until it is under MAX (apparent size; btrfs zstd stores about a third). Takes the

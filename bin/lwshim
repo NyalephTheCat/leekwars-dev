@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""lwshim: `lab`, `lsc` and `lw` on PATH, rebuilt when their sources move.
+
+Linked as ~/.local/bin/{lab,lsc,lw} (`just install-tools`), it runs the installed binary in
+~/.local/share/leekwars/bin, first rebuilding it (release, memory-capped by `heavy`, installed
+by an atomic rename so running copies are never broken) when its sources changed:
+
+- `lab` and `lw` (mode `pinned`): the committed HEAD of their own repo (leekwars-lab,
+  leekwars-manager), built in a worktree outside the umbrella, so their dependencies are the
+  release tags the repo pins (D-041), never the umbrella's checkouts: an unreleased engine
+  commit cannot reach measurements. Uncommitted changes are not built (use `cargo run`).
+- `lsc` (mode `checkout`): the leekscript-rs checkout as it is, uncommitted changes and the
+  umbrella's [patch] included, for editor and toolchain work.
+
+It never writes to stdout (`lsc lsp` talks over it). Special first arguments:
+  --shim-info     what is installed: mode, commits, build time, whether it is stale
+  --shim-build    rebuild now even if up to date
+Environment: LW_SHIM_NO_BUILD=1 runs the installed binary without checking (CI, hot loops);
+LW_SHIM_STRICT=1 fails instead of falling back to the last good binary when a build fails;
+HEAVY_MEM caps the build's memory (default 6G).
+"""
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+UMBRELLA = Path(__file__).resolve().parent.parent.parent
+TMP = UMBRELLA.parent / "leekwars-tmp"
+HOME_BIN = Path(os.environ.get("LW_SHIM_DIR", Path.home() / ".local/share/leekwars/bin"))
+# Pinned builds: their own worktrees and target dir (other RUSTFLAGS than the CI-like checks).
+SHIM_WORK = TMP / "shim"
+SHIM_TARGET = TMP / "shim-target"
+
+TOOLS = {
+    "lab": {"repo": "leekwars-lab", "package": "lab", "bin": "lab", "mode": "pinned"},
+    "lw": {"repo": "leekwars-manager", "package": "manager-cli", "bin": "lw", "mode": "pinned"},
+    "lsc": {"repo": "leekscript-rs", "package": "leekscript-cli", "bin": "lsc",
+            "mode": "checkout"},
+}
+WATCHED = ["crates", "Cargo.toml", "Cargo.lock"]
+
+
+def err(msg: str) -> None:
+    print(f"{NAME}: {msg}", file=sys.stderr, flush=True)
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
+                          check=True).stdout
+
+
+def checkout_state(repo: Path) -> dict:
+    """HEAD and a hash of uncommitted changes to the crates (lockfile noise included: it is
+    what cargo builds with)."""
+    head = git(repo, "rev-parse", "HEAD").strip()
+    paths = [p for p in WATCHED if (repo / p).exists()]
+    h = hashlib.sha256()
+    h.update(git(repo, "diff", "HEAD", "--", *paths).encode())
+    untracked = git(repo, "ls-files", "--others", "--exclude-standard", "--", *paths).split("\n")
+    for f in sorted(filter(None, untracked)):
+        h.update(f.encode())
+        try:
+            h.update((repo / f).read_bytes())
+        except OSError:
+            pass
+    changed = [line[3:] for line in git(repo, "status", "--porcelain", "--", *paths).splitlines()]
+    # The umbrella's [patch] rewrites Cargo.lock in every checkout: not a source change.
+    lock_only = bool(changed) and all(c == "Cargo.lock" for c in changed)
+    return {"head": head, "dirty": bool(changed), "lock_only": lock_only,
+            "diff": h.hexdigest()[:16] if changed else ""}
+
+
+def current_key(tool: dict) -> tuple[str, dict]:
+    repo = UMBRELLA / tool["repo"]
+    if tool["mode"] == "pinned":
+        state = {"head": git(repo, "rev-parse", "HEAD").strip(), "dirty": False}
+        return state["head"], {tool["repo"]: state}
+    # A checkout build: through the umbrella's [patch], every checkout it depends on.
+    states = {r: checkout_state(UMBRELLA / r) for r in [tool["repo"]]}
+    key = hashlib.sha256(json.dumps(states, sort_keys=True).encode()).hexdigest()[:20]
+    return key, states
+
+
+def installed(name: str) -> tuple[Path, dict | None]:
+    exe = HOME_BIN / name
+    try:
+        info = json.loads((HOME_BIN / f"{name}.json").read_text()) if exe.exists() else None
+    except (OSError, json.JSONDecodeError):
+        info = None
+    return exe, info
+
+
+def cargo_build(cwd: Path, tool: dict, env: dict) -> bool:
+    cmd = ["cargo", "build", "--release", "-q", "-p", tool["package"], "--bin", tool["bin"]]
+    if tool["mode"] == "pinned":
+        cmd.insert(3, "--locked")
+    heavy = shutil.which("heavy")
+    if heavy:
+        cmd = [heavy, "--no-lock", "-m", os.environ.get("HEAVY_MEM", "6G"), "--", *cmd]
+    # The build's stdout goes to stderr: ours may be a language server's channel.
+    return subprocess.run(cmd, cwd=cwd, env=env, stdout=sys.stderr, stderr=sys.stderr).returncode == 0
+
+
+def pinned_tree(tool: dict, head: str) -> Path:
+    """A worktree of the tool's repo at `head`, outside the umbrella (reused)."""
+    repo = UMBRELLA / tool["repo"]
+    tree = SHIM_WORK / tool["repo"]
+    if not (tree / ".git").exists():
+        SHIM_WORK.mkdir(parents=True, exist_ok=True)
+        git(repo, "worktree", "prune")
+        git(repo, "worktree", "add", "-q", "--detach", str(tree), head)
+    else:
+        git(tree, "checkout", "-q", "--detach", "--force", head)
+    return tree
+
+
+def build(name: str, tool: dict, key: str, states: dict) -> bool:
+    repo = UMBRELLA / tool["repo"]
+    head = states[tool["repo"]]["head"]
+    env = dict(os.environ)
+    if tool["mode"] == "pinned":
+        err(f"building {tool['repo']} {head[:7]} at its pinned dependencies…")
+        cwd = pinned_tree(tool, head)
+        env["CARGO_TARGET_DIR"] = str(SHIM_TARGET)
+        target = SHIM_TARGET
+    else:
+        dirty = [r for r, s in states.items() if s["dirty"] and not s.get("lock_only")]
+        err(f"building {tool['repo']} {head[:7]} from the checkout"
+            + (f" (uncommitted changes in {', '.join(dirty)})" if dirty else "") + "…")
+        cwd = repo
+        meta = subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"],
+                              cwd=repo, capture_output=True, text=True, check=True).stdout
+        target = Path(json.loads(meta)["target_directory"])
+    t0 = time.time()
+    if not cargo_build(cwd, tool, env):
+        err("build failed")
+        return False
+    HOME_BIN.mkdir(parents=True, exist_ok=True)
+    tmp = HOME_BIN / f".{name}.new"
+    shutil.copy2(target / "release" / tool["bin"], tmp)
+    os.replace(tmp, HOME_BIN / name)
+    meta = {"key": key, "mode": tool["mode"], "sources": states,
+            "built": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": round(time.time() - t0)}
+    (HOME_BIN / f"{name}.json").write_text(json.dumps(meta, indent=1))
+    err(f"installed ({meta['seconds']} s)")
+    return True
+
+
+def ensure(name: str, tool: dict, force: bool) -> Path:
+    exe, info = installed(name)
+    key, states = current_key(tool)
+    if not force and info and info.get("key") == key:
+        return exe
+    HOME_BIN.mkdir(parents=True, exist_ok=True)
+    with open(HOME_BIN / ".build.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        exe, info = installed(name)                    # another call may have built it
+        key, states = current_key(tool)
+        if not force and info and info.get("key") == key:
+            return exe
+        if build(name, tool, key, states):
+            return exe
+    if exe.exists() and not os.environ.get("LW_SHIM_STRICT"):
+        err(f"running the last good build ({(info or {}).get('built', '?')}), "
+            "not the current sources")
+        return exe
+    sys.exit(1)
+
+
+def show_info(name: str, tool: dict) -> None:
+    exe, info = installed(name)
+    key, _ = current_key(tool)
+    say = lambda s: print(s, file=sys.stderr)
+    say(f"{name}: {exe}" + ("" if exe.exists() else " (not built yet)")
+        + f" · mode {tool['mode']}"
+        + (" (own repo's HEAD, dependencies at their pinned tags)" if tool["mode"] == "pinned"
+           else " (the checkout as it is)"))
+    if info:
+        say(f"  built {info.get('built')} ({info.get('seconds')} s), "
+            f"{'up to date' if info.get('key') == key else 'STALE: sources changed'}")
+        for r, s in info.get("sources", {}).items():
+            note = ("" if not s.get("dirty") else " (Cargo.lock noise only)" if s.get("lock_only")
+                    else " + uncommitted changes")
+            say(f"  {r:<20} {s['head'][:7]}{note}")
+
+
+def main() -> None:
+    global NAME
+    NAME = Path(sys.argv[0]).name
+    if NAME not in TOOLS:
+        print(f"lwshim: link me as one of {', '.join(TOOLS)} (just install-tools)",
+              file=sys.stderr)
+        sys.exit(2)
+    tool = TOOLS[NAME]
+    args = sys.argv[1:]
+    if args[:1] == ["--shim-info"]:
+        show_info(NAME, tool)
+        return
+    force = args[:1] == ["--shim-build"]
+    if force:
+        args = args[1:]
+    exe, _ = installed(NAME)
+    if os.environ.get("LW_SHIM_NO_BUILD") and exe.exists() and not force:
+        os.execv(exe, [NAME, *args])
+    exe = ensure(NAME, tool, force)
+    if force and not args:
+        return
+    os.execv(exe, [NAME, *args])
+
+
+NAME = "lwshim"
+if __name__ == "__main__":
+    main()

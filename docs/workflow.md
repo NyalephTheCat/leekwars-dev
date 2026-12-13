@@ -59,7 +59,7 @@ otherwise hide a dependency that the pinned tags do not have yet.
 - `rust-toolchain.toml` pinned in every repo (stable channel, explicit version); edition 2024.
 - `just` recipes for humans (`just check`, `just test`, `just bench`, `just book`).
 - `cargo xtask` for project automation in Rust (codegen, oracles, data refresh).
-- `deny.toml` in every code repo; `bin/` helpers here (`heavy`, `lwdev`).
+- `deny.toml` in every code repo; `bin/` helpers here (`heavy`, `lwdev`, `lwshim`).
 
 ## Heavy jobs
 
@@ -76,6 +76,22 @@ Java oracles and cargo builds have triggered the OOM killer on desktop applicati
 The `check`, `test`, `test-private`, `install` and `check-light` recipes of the code repos and
 the lab recipes of the AI repos go through it; elsewhere use `heavy -- <command>`. Without
 `heavy` on the `PATH` (CI) the recipes run their commands directly.
+
+## Tools on the PATH
+
+`just install-tools` links `lab`, `lw` and `lsc` in `~/.local/bin` to `bin/lwshim`, which runs
+the binary installed in `~/.local/share/leekwars/bin` after rebuilding it (release, through
+`heavy`) when its sources moved:
+
+| tool | built from | so that |
+|---|---|---|
+| `lab`, `lw` | their repo's committed HEAD, in a worktree outside the umbrella (`../leekwars-tmp/shim`) | their engine is the release tags they pin: an unreleased leekscript-rs or generator commit never reaches lab results |
+| `lsc` | the leekscript-rs checkout as it is (uncommitted changes, umbrella [patch]) | editor and toolchain work see their own changes |
+
+`lab --shim-info` shows what is installed and whether it is stale, `--shim-build` rebuilds
+now; `LW_SHIM_NO_BUILD=1` skips the check (hot loops), and a failed build falls back to the last
+good binary (`LW_SHIM_STRICT=1`: fail instead). To try unreleased engine changes in lab, build
+it in the umbrella (`cargo run -p lab --release`), not through the shim.
 
 ## Releases and pins (D-041)
 
